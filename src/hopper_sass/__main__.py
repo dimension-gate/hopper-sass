@@ -27,6 +27,16 @@ def main():
     diff = commands.add_parser('diff', help='compare frozen SASS, not raw ELF bytes')
     diff.add_argument('input', type=Path)
     diff.add_argument('other', type=Path)
+    for name, help_text in [('reorder', 'emit a statically checked scalar SASS candidate'),
+                            ('verify', 'check a candidate against a cubin and latency model')]:
+        cmd = commands.add_parser(name, help=help_text)
+        cmd.add_argument('input', type=Path, metavar='CUBIN')
+        cmd.add_argument('--kernel', help='exact kernel or function name')
+        cmd.add_argument('--latency', action='append', default=[], metavar='OPCODE=N')
+        if name == 'reorder':
+            cmd.add_argument('-o', dest='out', type=Path, required=True)
+        else:
+            cmd.add_argument('candidate', type=Path, metavar='SASS')
     reports = {'info': 'show static resources', 'stats': 'count static instructions',
                'cfg': 'build control-flow graphs', 'deps': 'inspect block-local dependencies',
                'review': 'show compact, PC-specific review suggestions',
@@ -70,6 +80,20 @@ def main():
                 print(json.dumps(data, indent=2))
             return
         table = load()
+        if args.command in ('reorder', 'verify'):
+            from .flow import latency_map
+            from .rewrite import reorder, verify
+            latency = latency_map(args.latency)
+            if args.command == 'verify':
+                text = args.candidate.read_text(encoding='utf-8')
+                result = verify(elf, table, latency, text, args.kernel)
+            else:
+                text, result = reorder(elf, table, latency, args.kernel)
+                verify(elf, table, latency, text, args.kernel)
+                with args.out.open('x', encoding='utf-8') as output:
+                    output.write(text)
+            print(json.dumps(result, indent=2))
+            return
         decoder = Disassembler(table)
         frozen = decoder.frozen(elf)
         if args.command == 'diff':

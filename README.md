@@ -49,6 +49,15 @@ hopper-sass analyze add_one.cubin --threads 1 > report.json
 * Compare `before` and `after`: `steps` includes result completion, `idle_slots` counts gaps before issue, and `peak_live` counts explicit register names across register files, including known live-outs. `preferred` selects a candidate only when steps and peak pressure do not regress and at least one improves. Estimates are local, ignore stalls and yield, and do not establish hardware safety or speedup. The simulator checks that each register read and write sees the same preceding definition after reordering, including final writes. No code is rewritten.
 * `occupancy` requires the launch block size (total threads, not warps). `--dynamic-shared` is additional bytes per block. The SM90 resource model assumes 64 warps, 32 blocks, 65,536 registers and 228 KiB shared memory per SM, 256-register allocation units per warp, and 1 KiB reserved shared memory per block. The lowest resource limit gives an optimistic bound, **not** a launch check or measured utilization. Launch bounds, partitions, clusters, register redistribution, shared memory carveout and other runtime restrictions may reduce it. Device functions have no independent occupancy.
 
+## Generate and check a scalar candidate (experimental)
+
+```sh
+hopper-sass reorder add_one.cubin --latency FMUL=3 -o candidate.sass
+hopper-sass verify add_one.cubin candidate.sass --latency FMUL=3
+```
+
+`reorder` writes a **new** frozen text file and prints a JSON report. It never patches the original cubin. `add_one` has no eligible window, so `changed_windows` should be zero. Use the same `--kernel` and `--latency` options with `verify`. This checks a constrained permutation, not arbitrary edited SASS or numerical equivalence on hardware. The latency model is hypothetical; no instruction is executed.
+
 ## Make a controlled edit
 
 In `frozen.sass`, find `IADD3 R4, R4, 0x1, RZ` and change `0x1` to `0x2`. Keep the scheduling prefix intact. Then run:

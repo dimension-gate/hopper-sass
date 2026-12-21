@@ -92,6 +92,21 @@ class CliTests(unittest.TestCase):
         self.assertEqual(full['deps'], section('deps')['deps'])
         self.assertEqual(full['cfg']['blocks'][0]['end'], 112)
 
+    def test_candidate_and_tamper(self):
+        self.cli('asm', EXAMPLE, '-o', 'original.cubin')
+        result = json.loads(self.cli('reorder', 'original.cubin', '-o', 'candidate.sass'))
+        self.assertEqual(result['changed_windows'], 0)
+        self.cli('verify', 'original.cubin', 'candidate.sass')
+        self.cli('reorder', 'original.cubin', '-o', 'original.cubin', success=False)
+        self.cli('reorder', 'original.cubin', '--latency', 'MOV=0', '-o', 'bad.sass', success=False)
+        self.assertFalse((self.root / 'bad.sass').exists())
+        p = self.root / 'candidate.sass'
+        text = p.read_text(encoding='utf-8')
+        changed = text.replace('IADD3 R4, R4, 0x1', 'IADD3 R4, R4, 0x2')
+        self.assertNotEqual(text, changed)
+        p.write_text(changed, encoding='utf-8')
+        self.cli('verify', 'original.cubin', 'candidate.sass', success=False)
+
     def test_invalid_inputs(self):
         (self.root / 'bad.sass').write_text('.entry unfinished\n', encoding='utf-8')
         self.cli('asm', 'bad.sass', '-o', 'bad.cubin', success=False)
