@@ -29,6 +29,14 @@ hopper-sass hotspots a.cubin b.cubin --trace rank0.json.gz --trace rank1.json.gz
 
 Reads trusted Kineto JSON or gzip files offline, one file in memory at a time. It sums complete `kernel` durations in microseconds and ranks **all** names, including unmatched events. `--aliases names.json` accepts a JSON map from mangled ELF symbols to full trace names. Matching is exact, not substring-based. Check `unique`, `ambiguous` and `unmatched` before choosing a kernel for `review`. A name match cannot establish binary identity; retain build fingerprints. Times across devices or overlapping streams are additive, not wall-clock time. Do not publish private traces or output names.
 
+## Compare two builds before benchmarking
+
+```sh
+hopper-sass compare baseline.cubin candidate.cubin --kernel my_kernel --threads 128 --dynamic-shared 70000 --candidate-dynamic 56000
+```
+
+Use exact entry names and actual dynamic bytes per block, excluding static shared memory. The default adds 1024 reserved bytes beyond the ELF section. Use `--extra-reserved 0` only when independent launch evidence shows the reservation is already included. Check `allocated_shared_bytes` against the recorded allocation. Inspect `candidate_at_baseline_dynamic_blocks` to separate compiler effects from launch changes. `local_ops` counts static LDL/STL instructions, not executed spills. Never reduce a launch allocation without validating buffer requirements. The command does not execute code or predict speedup.
+
 ## Analyze a cubin offline
 
 ```sh

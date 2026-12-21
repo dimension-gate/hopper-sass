@@ -147,3 +147,19 @@ class CliTests(unittest.TestCase):
         for invalid in [[], [dict(cat='kernel', name='bad', dur=-2)]]:
             (self.root / 'bad').write_text(json.dumps(invalid))
             self.cli('hotspots', 'a.cubin', '--trace', 'bad', success=False)
+
+    def test_compare(self):
+        source = EXAMPLE.read_text().replace('.regcount 8', '.regcount 160')
+        (self.root / 'base.sass').write_text(source)
+        self.cli('asm', 'base.sass', '-o', 'base.cubin')
+        self.cli('asm', EXAMPLE, '-o', 'alt.cubin')
+        args = ['compare', 'base.cubin', 'alt.cubin', '--kernel', 'add_one', '--threads', '128',
+                '--dynamic-shared', '70000']
+        same = json.loads(self.cli(*args))
+        self.assertEqual(same['after']['limits']['blocks_per_sm_upper_bound'], 3)
+        result = json.loads(self.cli(*args, '--candidate-dynamic', '56000'))
+        self.assertEqual(result['candidate_at_baseline_dynamic_blocks'], 3)
+        self.assertEqual(result['after']['limits']['blocks_per_sm_upper_bound'], 4)
+        self.assertEqual(result['delta'], dict(registers=-152, instructions=0, local_ops=0))
+        self.cli(*args, '--candidate-dynamic', '-1', success=False)
+        self.cli(*args, '--kernel', 'missing', success=False)

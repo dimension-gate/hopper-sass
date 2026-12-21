@@ -45,6 +45,15 @@ def main():
     hot.add_argument('cubins', type=Path, nargs='+')
     hot.add_argument('--trace', action='append', required=True, type=Path)
     hot.add_argument('--aliases', type=Path, help='JSON object: ELF symbol to exact trace name')
+    ab = commands.add_parser('compare', help='screen two builds of the same kernel offline')
+    ab.add_argument('baseline', type=Path)
+    ab.add_argument('candidate', type=Path)
+    ab.add_argument('--kernel', required=True)
+    ab.add_argument('--threads', type=int, required=True)
+    ab.add_argument('--dynamic-shared', type=int, required=True, help='baseline dynamic bytes per block')
+    ab.add_argument('--candidate-dynamic', type=int, help='candidate dynamic bytes; defaults to baseline')
+    ab.add_argument('--extra-reserved', type=int, choices=(0, 1024), default=1024,
+                    help='additional bytes per CTA beyond ELF and dynamic sizes (default 1024)')
     reports = {'info': 'show static resources', 'stats': 'count static instructions',
                'cfg': 'build control-flow graphs', 'deps': 'inspect block-local dependencies',
                'review': 'show compact, PC-specific review suggestions',
@@ -66,6 +75,13 @@ def main():
     args = parser.parse_args()
 
     try:
+        if args.command == 'compare':
+            from .compare import compare
+            result = compare(Cubin(args.baseline.read_bytes()), Cubin(args.candidate.read_bytes()),
+                             args.kernel, args.threads, args.dynamic_shared, args.candidate_dynamic,
+                             extra_reserved=args.extra_reserved)
+            print(json.dumps(result, indent=2))
+            return
         if args.command == 'hotspots':
             from .hotspots import hotspots
             aliases = json.loads(args.aliases.read_text(encoding='utf8')) if args.aliases else {}

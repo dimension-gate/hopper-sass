@@ -32,19 +32,22 @@ def stats(lines):
     return dict(instructions=sum(counts.values()), categories=groups, opcodes=counts)
 
 
-def occupancy(registers, shared, threads, dynamic):
-    """SM90 ideal upper bound; full shared carveout, 1 KiB reserved per CTA."""
+def occupancy(registers, shared, threads, dynamic, *, extra_reserved=1024):
+    """SM90 ideal upper bound; full shared carveout, extra per-CTA reserve defaults to 1 KiB."""
     if not 1 <= threads <= 1024 or dynamic < 0:
         raise ValueError('threads must be 1..1024 and dynamic shared bytes nonnegative')
     if not registers:
         return {'unavailable': 'missing register count'}
     warps = (threads + 31) // 32
     regs_per_warp = ((registers * 32 + 255) // 256) * 256
-    smem = ((shared + dynamic + 255) // 256) * 256 + 1024
+    if extra_reserved not in (0, 1024):
+        raise ValueError('extra reserve must be 0 or 1024')
+    smem = ((shared + dynamic + extra_reserved + 255) // 256) * 256
     limits = dict(blocks=32, warps=64 // warps, registers=65536 // (regs_per_warp * warps),
-                  shared_memory=(228 * 1024) // smem)
+                  shared_memory=(228 * 1024) // smem if smem else 32)
     blocks = min(limits.values())
     return dict(threads=threads, dynamic_shared_bytes=dynamic, block_limits=limits,
+                extra_reserved_bytes=extra_reserved, allocated_shared_bytes=smem,
                 blocks_per_sm_upper_bound=blocks, warp_occupancy_upper_pct=blocks * warps * 100 / 64)
 
 
