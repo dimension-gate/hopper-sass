@@ -1,0 +1,16 @@
+# One thread: (*value)++. Static assembly example, not a GPU execution test.
+.arch sm_90
+.entry add_one
+    .regcount 8
+    .param b8[8] value offset=0x0 size=8
+    .shared 0
+    [B------:R-:W0:Y:S08] LDC R1, c[0x0][0x28] ;
+    [B------:R-:W1:Y:S08] LDC.64 R2, c[0x0][0x210] ;
+    [B------:R-:W2:Y:S08] ULDC.64 UR4, c[0x0][0x208] ;
+    [B012---:R-:W3:Y:S08] LDG.E R4, desc[UR4][R2.64] ;
+    [B---3--:R-:W-:Y:S08] IADD3 R4, R4, 0x1, RZ ;
+    [B------:R-:W-:Y:S08] STG.E desc[UR4][R2.64], R4 ;
+    [B------:R-:W-:Y:S05] EXIT ;
+.L_70:
+    [B------:R-:W-:-:S00] BRA `(.L_70) ;
+.endentry
