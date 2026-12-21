@@ -80,6 +80,10 @@ class CliTests(unittest.TestCase):
         self.cli('occupancy', 'a.cubin', '--threads', '1025', success=False)
         self.cli('stats', 'a.cubin', '--kernel', 'nope', success=False)
         full = section('analyze', '--threads', '128')
+        for mode in ('flow', 'schedule', 'pipeline'):
+            self.assertEqual(full[mode], section(mode)[mode])
+        self.assertEqual(section('schedule', '--latency', 'FMUL=3')['schedule']['latency'], {'FMUL': 3})
+        self.cli('schedule', 'a.cubin', '--latency', 'FMUL=0', success=False)
         self.assertEqual(full['stats'], stats)
         self.assertEqual(full['cfg'], section('cfg')['cfg'])
         self.assertEqual(full['deps'], section('deps')['deps'])

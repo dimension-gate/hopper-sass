@@ -28,6 +28,9 @@ hopper-sass info add_one.cubin --json
 hopper-sass stats add_one.cubin --kernel add_one
 hopper-sass cfg add_one.cubin
 hopper-sass deps add_one.cubin
+hopper-sass pipeline add_one.cubin
+hopper-sass flow add_one.cubin
+hopper-sass schedule add_one.cubin --latency FMUL=3 --latency FFMA=4
 hopper-sass occupancy add_one.cubin --threads 1 --dynamic-shared 0
 hopper-sass analyze add_one.cubin --threads 1 > report.json
 ```
@@ -36,6 +39,10 @@ hopper-sass analyze add_one.cubin --threads 1 > report.json
 
 * `stats` counts encoded instructions, including NOPs and unreachable code. For example, `add_one` contains five memory instructions, one integer operation and two control instructions, including a branch after `EXIT`. Counts are not runtime frequencies or cost estimates.
 * `cfg` reports basic blocks with exclusive end offsets. Indirect control flow may be unresolved. `deps` models register and barrier use **within** blocks; it cannot prove a schedule safe or a wait unnecessary. It does not model memory aliasing or instruction latencies.
+* `pipeline` lists TMA, matrix and synchronization events by PC, with loop membership where known. It flags adjacent same-space accesses involving a store as possible conflicts, not proven aliases, and counts instructions between a modeled load and its first local register consumer. It never moves memory instructions. `analyze` includes `review_sites` sorted by immediate load uses then barrier hints. These are places to inspect with a profiler, **not measured bottlenecks**.
+* `flow` propagates register liveness along known control-flow edges to a fixed point. Unknown exits and partially modeled operands are listed separately. An absent register is not proof that it is dead.
+* `schedule` simulates single issue in straight-line scalar windows. Use repeatable `--latency OPCODE=N` with `schedule` or `analyze` to assign hypothetical positive integer result delays (default 1). The example values are illustrative, not Hopper measurements. A consumer waits for its RAW producers; WAR and WAW constrain issue order only. The scheduler prioritizes the longest weighted chain among ready instructions. Guards, barriers, unsupported forms and memory accesses split windows. `add_one` has no eligible multi-instruction window.
+* Compare `before` and `after`: `steps` includes result completion, `idle_slots` counts gaps before issue, and `peak_live` counts explicit register names across register files, including known live-outs. `preferred` selects a candidate only when steps and peak pressure do not regress and at least one improves. Estimates are local, ignore stalls and yield, and do not establish hardware safety or speedup. The simulator checks that each register read and write sees the same preceding definition after reordering, including final writes. No code is rewritten.
 * `occupancy` requires the launch block size (total threads, not warps). `--dynamic-shared` is additional bytes per block. The SM90 resource model assumes 64 warps, 32 blocks, 65,536 registers and 228 KiB shared memory per SM, 256-register allocation units per warp, and 1 KiB reserved shared memory per block. The lowest resource limit gives an optimistic bound, **not** a launch check or measured utilization. Launch bounds, partitions, clusters, register redistribution, shared memory carveout and other runtime restrictions may reduce it. Device functions have no independent occupancy.
 
 ## Make a controlled edit

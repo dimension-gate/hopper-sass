@@ -57,6 +57,9 @@ def resources(elf, text):
 
 
 def report(elf, args):
+    from .pipeline import inspect, summary
+    from .flow import latency_map, liveness, schedule
+    latency = latency_map(getattr(args, 'latency', ()))
     mode = args.command
     decoder = None if mode in ('info', 'occupancy') else Disassembler(load())
     sections = []
@@ -73,14 +76,27 @@ def report(elf, args):
         lines = list(decoder.block(elf, text))
         if mode in ('stats', 'analyze'):
             row['stats'] = stats(lines)
-        if mode in ('cfg', 'deps', 'analyze'):
+        if mode in ('cfg', 'deps', 'flow', 'schedule', 'pipeline', 'analyze'):
             from .cfg import build
             graph = build(lines)
-            if mode != 'deps':
+            if mode in ('cfg', 'analyze'):
                 row['cfg'] = graph
             if mode != 'cfg':
                 from .deps import analyze
-                row['deps'] = analyze(lines, graph['blocks'])
+                deps = analyze(lines, graph['blocks'])
+                if mode in ('pipeline', 'analyze'):
+                    row['pipeline'] = inspect(graph, deps)
+                if mode in ('deps', 'analyze'):
+                    row['deps'] = deps
+                if mode in ('flow', 'schedule', 'analyze'):
+                    flow = liveness(graph, deps)
+                    if mode != 'schedule':
+                        row['flow'] = flow
+                if mode in ('schedule', 'analyze'):
+                    row['schedule'] = schedule(deps, lines, latency, flow)
     if args.kernel is not None and not sections:
         raise ValueError(f'no section named {args.kernel}')
-    return dict(architecture=elf.arch, sections=sections)
+    result = dict(architecture=elf.arch, sections=sections)
+    if mode == 'analyze':
+        result['review_sites'] = summary(sections)
+    return result

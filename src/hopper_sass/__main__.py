@@ -29,6 +29,8 @@ def main():
     diff.add_argument('other', type=Path)
     reports = {'info': 'show static resources', 'stats': 'count static instructions',
                'cfg': 'build control-flow graphs', 'deps': 'inspect block-local dependencies',
+               'pipeline': 'trace memory and Tensor Core review sites',
+               'flow': 'trace register liveness across blocks', 'schedule': 'simulate scalar order',
                'occupancy': 'estimate SM90 occupancy upper bounds', 'analyze': 'combine static reports'}
     for name, help_text in reports.items():
         cmd = commands.add_parser(name, help=help_text)
@@ -37,6 +39,9 @@ def main():
         if name in ('occupancy', 'analyze'):
             cmd.add_argument('--threads', type=int, required=True, help='threads per block')
             cmd.add_argument('--dynamic-shared', type=int, default=0, help='additional bytes per block')
+        if name in ('schedule', 'analyze'):
+            cmd.add_argument('--latency', action='append', default=[], metavar='OPCODE=N',
+                             help='assumed result delay in model steps (repeatable, default 1)')
         if name == 'info':
             cmd.add_argument('--json', action='store_true')
     args = parser.parse_args()
