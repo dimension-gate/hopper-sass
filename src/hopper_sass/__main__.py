@@ -37,6 +37,10 @@ def main():
             cmd.add_argument('-o', dest='out', type=Path, required=True)
         else:
             cmd.add_argument('candidate', type=Path, metavar='SASS')
+    ra = commands.add_parser('allocate', help='assign scalar temporary registers in straight-line SASS')
+    ra.add_argument('input', type=Path, metavar='SASS')
+    ra.add_argument('-o', dest='out', type=Path, required=True)
+    ra.add_argument('--max-registers', type=int, default=255, help='entry register budget (default 255)')
     reports = {'info': 'show static resources', 'stats': 'count static instructions',
                'cfg': 'build control-flow graphs', 'deps': 'inspect block-local dependencies',
                'review': 'show compact, PC-specific review suggestions',
@@ -58,6 +62,14 @@ def main():
     args = parser.parse_args()
 
     try:
+        if args.command == 'allocate':
+            from .allocate import allocate
+            source = args.input.read_text(encoding='utf-8')
+            text, result = allocate(source, load(), args.max_registers)
+            with args.out.open('x', encoding='utf-8') as output:
+                output.write(text)
+            print(json.dumps(result, indent=2))
+            return
         if args.command == 'asm':
             assembler = Assembler(load())
             with args.input.open(encoding='utf-8') as lines:

@@ -107,6 +107,20 @@ class CliTests(unittest.TestCase):
         p.write_text(changed, encoding='utf-8')
         self.cli('verify', 'original.cubin', 'candidate.sass', success=False)
 
+    def test_allocate_and_assemble(self):
+        source = EXAMPLE.with_name('scalar.sass')
+        args = ('allocate', source, '-o', 'allocated.sass')
+        self.cli(*args, '--max-registers', '2', success=False)
+        output = self.root / 'allocated.sass'
+        self.assertFalse(output.exists())
+        self.assertTrue(json.loads(self.cli(*args, '--max-registers', '16')))
+        before = output.read_text(encoding='utf-8')
+        self.assertNotIn('%first', before)
+        self.cli(*args, success=False)
+        self.assertEqual(before, output.read_text(encoding='utf-8'))
+        self.cli('asm', 'allocated.sass', '-o', 'allocated.cubin')
+        self.cli('roundtrip', 'allocated.cubin')
+
     def test_invalid_inputs(self):
         (self.root / 'bad.sass').write_text('.entry unfinished\n', encoding='utf-8')
         self.cli('asm', 'bad.sass', '-o', 'bad.cubin', success=False)

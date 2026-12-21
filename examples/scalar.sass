@@ -1,0 +1,11 @@
+# Offline illustration of temporary reuse. No memory accesses or observable output.
+.arch sm_90
+.entry scalar
+    .regcount auto
+    .shared 0
+    [B------:R-:W-:Y:S08] MOV %first, 0x1 ;
+    [B------:R-:W-:Y:S08] IADD3 %second, %first, 0x2, RZ ;
+    [B------:R-:W-:Y:S08] IADD3 %third, %second, 0x3, RZ ;
+    [B------:R-:W-:Y:S08] MOV R8, %third ;
+    [B------:R-:W-:Y:S05] EXIT ;
+.endentry

@@ -49,6 +49,16 @@ hopper-sass analyze add_one.cubin --threads 1 > report.json
 * Compare `before` and `after`: `steps` includes result completion, `idle_slots` counts gaps before issue, and `peak_live` counts explicit register names across register files, including known live-outs. `preferred` selects a candidate only when steps and peak pressure do not regress and at least one improves. Estimates are local, ignore stalls and yield, and do not establish hardware safety or speedup. The simulator checks that each register read and write sees the same preceding definition after reordering, including final writes. No code is rewritten.
 * `occupancy` requires the launch block size (total threads, not warps). `--dynamic-shared` is additional bytes per block. The SM90 resource model assumes 64 warps, 32 blocks, 65,536 registers and 228 KiB shared memory per SM, 256-register allocation units per warp, and 1 KiB reserved shared memory per block. The lowest resource limit gives an optimistic bound, **not** a launch check or measured utilization. Launch bounds, partitions, clusters, register redistribution, shared memory carveout and other runtime restrictions may reduce it. Device functions have no independent occupancy.
 
+## Allocate temporary registers (experimental)
+
+```sh
+hopper-sass allocate examples/scalar.sass --max-registers 16 -o allocated.sass
+hopper-sass asm allocated.sass -o allocated.cubin
+hopper-sass roundtrip allocated.cubin
+```
+
+`allocate` converts single-assignment `%name` temporaries into physical 32-bit registers. Use `.regcount auto` to size each entry. Explicit registers remain reserved. The allocator writes a new file, reports the allocation as JSON and rejects unsupported control flow or insufficient budgets instead of spilling. It is not a general allocator for existing cubins. It does not validate timing on a GPU.
+
 ## Generate and check a scalar candidate (experimental)
 
 ```sh
@@ -80,7 +90,7 @@ Expect the immediate to change. `hopper-sass diff` compares frozen disassemblies
 
 Development checks on a private corpus covered 32,688,152 distinct 128-bit words (4,359 required hidden annotations) and 3,833 code-bearing cubins that rebuilt byte-for-byte with their templates. These are corpus results, not exhaustive ISA coverage. The corpus is not distributed. The included tests exercise a small, self-contained example.
 
-H20 smoke tests during development covered integer increment and bounded floating-point multiply-add. Correct round trips do not prove that newly written code is safe or correctly scheduled. There is no automatic register allocator or hardware-validated scheduler. Use only authorized inputs and test changes on isolated hardware.
+H20 smoke tests during development covered integer increment and bounded floating-point multiply-add. Correct round trips do not prove that newly written code is safe or correctly scheduled. Register allocation is limited to supported straight-line code. Scheduling and register reuse have not been validated on hardware. Use only authorized inputs and test changes on isolated hardware.
 
 This is an independent project, not an NVIDIA product. Inspired by [cubit](https://github.com/kacper-daftcode/cubit) for Blackwell.
 
