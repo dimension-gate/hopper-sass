@@ -1,11 +1,14 @@
 """Assemble and disassemble Hopper SASS."""
 import argparse
 import struct
+import json
+from difflib import unified_diff
 from pathlib import Path
 
 from .asm import Assembler
 from .cubin import Cubin
 from .disasm import Disassembler
+from .analysis import report
 from .table_decode import load
 
 
@@ -21,6 +24,21 @@ def main():
     disasm.add_argument('-o', dest='out', type=Path, required=True)
     check = commands.add_parser('roundtrip', help='verify a byte-for-byte cubin rebuild')
     check.add_argument('input', type=Path, metavar='INPUT')
+    diff = commands.add_parser('diff', help='compare frozen SASS, not raw ELF bytes')
+    diff.add_argument('input', type=Path)
+    diff.add_argument('other', type=Path)
+    reports = {'info': 'show static resources', 'stats': 'count static instructions',
+               'cfg': 'build control-flow graphs', 'deps': 'inspect block-local dependencies',
+               'occupancy': 'estimate SM90 occupancy upper bounds', 'analyze': 'combine static reports'}
+    for name, help_text in reports.items():
+        cmd = commands.add_parser(name, help=help_text)
+        cmd.add_argument('input', type=Path)
+        cmd.add_argument('--kernel', help='exact kernel or function name')
+        if name in ('occupancy', 'analyze'):
+            cmd.add_argument('--threads', type=int, required=True, help='threads per block')
+            cmd.add_argument('--dynamic-shared', type=int, default=0, help='additional bytes per block')
+        if name == 'info':
+            cmd.add_argument('--json', action='store_true')
     args = parser.parse_args()
 
     try:
@@ -35,8 +53,25 @@ def main():
             return
 
         elf = Cubin(args.input.read_bytes())
+        if args.command in reports:
+            data = report(elf, args)
+            if args.command == 'info' and not args.json:
+                print(f'Architecture: {elf.arch}')
+                for row in data['sections']:
+                    print('{kind} {name}: registers={registers} static_shared_bytes={static_shared_bytes} '
+                          'text_bytes={text_bytes}'.format(**row))
+            else:
+                print(json.dumps(data, indent=2))
+            return
         table = load()
-        frozen = Disassembler(table).frozen(elf)
+        decoder = Disassembler(table)
+        frozen = decoder.frozen(elf)
+        if args.command == 'diff':
+            other = Cubin(args.other.read_bytes())
+            for line in unified_diff(list(frozen), list(decoder.frozen(other)),
+                                     str(args.input), str(args.other), lineterm=''):
+                print(line)
+            return
         if args.command == 'disasm':
             args.out.write_text('\n'.join(frozen) + '\n', encoding='utf-8')
         elif Assembler(table).rebuild(elf, frozen) != elf.data:

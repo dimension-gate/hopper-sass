@@ -1,0 +1,86 @@
+"""Static reports; no driver or hardware queries."""
+from collections import Counter
+import re
+
+from .disasm import Disassembler, is_entry
+from .table_decode import load
+
+
+GROUPS = {
+    'tensor': 'HGMMA QGMMA IGMMA HMMA IMMA DMMA',
+    'sync': ('ACQBULK ARRIVES BAR BSYNC CGAERRBAR DEPBAR ERRBAR FENCE LDGDEPBAR '
+             'MEMBAR SYNCS UCGABAR_ARV UCGABAR_WAIT UTMACMDFLUSH WARPGROUP WARPSYNC'),
+    'memory': ('ATOM ATOMG ATOMS CCTL LD LDC LDG LDGMC LDGSTS LDL LDS LDSM REDG ST STAS STG '
+               'STL STS STSM TLD UBLKCP UBLKRED ULDC UTMACCTL UTMALDG UTMAPF UTMAREDG UTMASTG'),
+    'control': 'BPT BRA BREAK BRX BRXU BSSY CALL EXIT PREEXIT RET NANOSLEEP YIELD',
+    'float': ('DADD DFMA DMUL DSETP FADD FCHK FFMA FMNMX FMUL FRND FSEL FSET FSETP '
+              'HADD2 HFMA2 HMNMX2 HMUL2 HSET2 HSETP2 MUFU VHMNMX'),
+    'integer': ('BMSK BREV FLO IABS IADD3 IDP IMAD ISETP LEA LOP3 POPC PRMT SGXT SHF UBMSK UFLO '
+                'UIADD3 UIMAD UISETP ULEA ULOP3 UPOPC UPRMT USHF VIADD VIADDMNMX VIMNMX VIMNMX3'),
+    'conversion': 'F2F F2FP F2I F2IP I2F I2FP I2I I2IP',
+    'nop': 'NOP',
+}
+CATEGORY = {name: group for group, names in GROUPS.items() for name in names.split()}
+OPCODE = re.compile(r'\s*\[B[^]]+\]\s+(?:@\S+\s+)?(\w+)')
+
+
+def stats(lines):
+    counts = Counter(m[1] for line in lines if (m := OPCODE.match(line)))
+    groups = Counter()
+    for op, n in counts.items():
+        groups[CATEGORY.get(op, 'other')] += n
+    return dict(instructions=sum(counts.values()), categories=groups, opcodes=counts)
+
+
+def occupancy(registers, shared, threads, dynamic):
+    """SM90 ideal upper bound; full shared carveout, 1 KiB reserved per CTA."""
+    if not 1 <= threads <= 1024 or dynamic < 0:
+        raise ValueError('threads must be 1..1024 and dynamic shared bytes nonnegative')
+    if not registers:
+        return {'unavailable': 'missing register count'}
+    warps = (threads + 31) // 32
+    regs_per_warp = ((registers * 32 + 255) // 256) * 256
+    smem = ((shared + dynamic + 255) // 256) * 256 + 1024
+    limits = dict(blocks=32, warps=64 // warps, registers=65536 // (regs_per_warp * warps),
+                  shared_memory=(228 * 1024) // smem)
+    blocks = min(limits.values())
+    return dict(threads=threads, dynamic_shared_bytes=dynamic, block_limits=limits,
+                blocks_per_sm_upper_bound=blocks, warp_occupancy_upper_pct=blocks * warps * 100 / 64)
+
+
+def resources(elf, text):
+    sym = elf.primary(text)
+    shared = elf.related(text, '.nv.shared')
+    return dict(name=sym.name, kind='kernel' if is_entry(sym) else 'function',
+                registers=elf.regcounts.get(sym.index, (None,))[0],
+                static_shared_bytes=shared.size if shared else 0, text_bytes=text.size)
+
+
+def report(elf, args):
+    mode = args.command
+    decoder = None if mode in ('info', 'occupancy') else Disassembler(load())
+    sections = []
+    for text in elf.texts:
+        row = resources(elf, text)
+        if args.kernel is not None and row['name'] != args.kernel:
+            continue
+        sections.append(row)
+        if mode in ('occupancy', 'analyze') and row['kind'] == 'kernel':
+            row['occupancy'] = occupancy(row['registers'], row['static_shared_bytes'],
+                                         args.threads, args.dynamic_shared)
+        if not decoder:
+            continue
+        lines = list(decoder.block(elf, text))
+        if mode in ('stats', 'analyze'):
+            row['stats'] = stats(lines)
+        if mode in ('cfg', 'deps', 'analyze'):
+            from .cfg import build
+            graph = build(lines)
+            if mode != 'deps':
+                row['cfg'] = graph
+            if mode != 'cfg':
+                from .deps import analyze
+                row['deps'] = analyze(lines, graph['blocks'])
+    if args.kernel is not None and not sections:
+        raise ValueError(f'no section named {args.kernel}')
+    return dict(architecture=elf.arch, sections=sections)

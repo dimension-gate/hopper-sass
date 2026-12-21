@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,15 @@ class CliTests(unittest.TestCase):
             self.assertTrue(result.stderr)
             self.assertNotIn('Traceback', result.stderr)
 
+        return result.stdout
+
+    def test_info(self):
+        self.cli('asm', EXAMPLE, '-o', 'sample.cubin')
+        output = self.cli('info', 'sample.cubin')
+        self.assertIn('Architecture: sm_90', output)
+        self.assertIn('kernel add_one: registers=8 static_shared_bytes=0 text_bytes=128', output)
+        self.cli('info', EXAMPLE, success=False)
+
     def freeze_example(self):
         self.cli('asm', EXAMPLE, '-o', 'original.cubin')
         self.cli('disasm', 'original.cubin', '-o', 'frozen.sass')
@@ -51,6 +61,29 @@ class CliTests(unittest.TestCase):
                             (self.root / 'edited.cubin').read_bytes())
         self.cli('disasm', 'edited.cubin', '-o', 'actual.sass')
         self.assertEqual((self.root / 'actual.sass').read_text(encoding='utf-8'), edited)
+
+        diff = self.cli('diff', 'original.cubin', 'edited.cubin')
+        self.assertIn('IADD3 R4, R4, 0x2', diff)
+        self.assertEqual(self.cli('diff', 'original.cubin', 'original.cubin'), '')
+
+    def test_reports(self):
+        self.cli('asm', EXAMPLE, '-o', 'a.cubin')
+        def section(command, *args):
+            data = json.loads(self.cli(command, 'a.cubin', '--kernel', 'add_one', *args))
+            self.assertEqual(len(data['sections']), 1)
+            return data['sections'][0]
+        self.assertEqual(section('info', '--json')['registers'], 8)
+        stats = section('stats')['stats']
+        self.assertEqual(stats['categories'], {'integer': 1, 'control': 2, 'memory': 5})
+        self.assertEqual(stats['instructions'], 8)
+        self.assertEqual(section('occupancy', '--threads', '32')['occupancy']['warp_occupancy_upper_pct'], 50)
+        self.cli('occupancy', 'a.cubin', '--threads', '1025', success=False)
+        self.cli('stats', 'a.cubin', '--kernel', 'nope', success=False)
+        full = section('analyze', '--threads', '128')
+        self.assertEqual(full['stats'], stats)
+        self.assertEqual(full['cfg'], section('cfg')['cfg'])
+        self.assertEqual(full['deps'], section('deps')['deps'])
+        self.assertEqual(full['cfg']['blocks'][0]['end'], 112)
 
     def test_invalid_inputs(self):
         (self.root / 'bad.sass').write_text('.entry unfinished\n', encoding='utf-8')

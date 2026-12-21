@@ -11,6 +11,7 @@ python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install .
 hopper-sass asm examples/add_one.sass -o add_one.cubin
+hopper-sass info add_one.cubin
 hopper-sass disasm add_one.cubin -o frozen.sass
 hopper-sass asm frozen.sass -T add_one.cubin -o rebuilt.cubin
 cmp add_one.cubin rebuilt.cubin
@@ -20,6 +21,23 @@ python -m unittest discover -s tests
 
 The example increments one unsigned 32-bit value in device memory. It assumes exactly one thread. None of the commands above loads or executes GPU code.
 
+## Analyze a cubin offline
+
+```sh
+hopper-sass info add_one.cubin --json
+hopper-sass stats add_one.cubin --kernel add_one
+hopper-sass cfg add_one.cubin
+hopper-sass deps add_one.cubin
+hopper-sass occupancy add_one.cubin --threads 1 --dynamic-shared 0
+hopper-sass analyze add_one.cubin --threads 1 > report.json
+```
+
+`analyze` combines the reports as JSON. Select one code section by its exact symbol with `--kernel NAME` (including mangling). `info` defaults to a short text summary. All PCs are byte offsets within a section.
+
+* `stats` counts encoded instructions, including NOPs and unreachable code. For example, `add_one` contains five memory instructions, one integer operation and two control instructions, including a branch after `EXIT`. Counts are not runtime frequencies or cost estimates.
+* `cfg` reports basic blocks with exclusive end offsets. Indirect control flow may be unresolved. `deps` models register and barrier use **within** blocks; it cannot prove a schedule safe or a wait unnecessary. It does not model memory aliasing or instruction latencies.
+* `occupancy` requires the launch block size (total threads, not warps). `--dynamic-shared` is additional bytes per block. The SM90 resource model assumes 64 warps, 32 blocks, 65,536 registers and 228 KiB shared memory per SM, 256-register allocation units per warp, and 1 KiB reserved shared memory per block. The lowest resource limit gives an optimistic bound, **not** a launch check or measured utilization. Launch bounds, partitions, clusters, register redistribution, shared memory carveout and other runtime restrictions may reduce it. Device functions have no independent occupancy.
+
 ## Make a controlled edit
 
 In `frozen.sass`, find `IADD3 R4, R4, 0x1, RZ` and change `0x1` to `0x2`. Keep the scheduling prefix intact. Then run:
@@ -27,10 +45,10 @@ In `frozen.sass`, find `IADD3 R4, R4, 0x1, RZ` and change `0x1` to `0x2`. Keep t
 ```sh
 hopper-sass asm frozen.sass -T add_one.cubin -o add_two.cubin
 hopper-sass disasm add_two.cubin -o edited.sass
-diff -u frozen.sass edited.sass
+hopper-sass diff add_one.cubin add_two.cubin
 ```
 
-Expect the immediate to change. `diff` exits with status 1 when it finds a difference. This checks the edit, not its runtime safety.
+Expect the immediate to change. `hopper-sass diff` compares frozen disassemblies, not all ELF bytes. A successful comparison exits with status 0, even when differences are printed. This checks the edit, not its runtime safety.
 
 ## What is preserved?
 
