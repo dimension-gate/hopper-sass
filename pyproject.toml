@@ -1,13 +1,13 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "hopper-sass"
-version = "0.3.0"
+version = "0.4.0"
 description = "Assembler and disassembler for Hopper SASS"
 authors = [{ name = "Dimension Gate" }]
-license = {file = "LICENSE"}
+license = "MIT"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
@@ -19,7 +19,7 @@ Repository = "https://github.com/dimension-gate/hopper-sass"
 hopper-sass = "hopper_sass.__main__:main"
 
 [tool.setuptools]
-packages = ["hopper_sass"]
+packages = ["hopper_sass", "hopper_sass.isa"]
 package-dir = { "" = "src" }
 
 [tool.setuptools.package-data]

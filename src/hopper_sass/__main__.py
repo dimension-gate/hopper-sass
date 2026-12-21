@@ -29,6 +29,7 @@ def main():
     diff.add_argument('other', type=Path)
     reports = {'info': 'show static resources', 'stats': 'count static instructions',
                'cfg': 'build control-flow graphs', 'deps': 'inspect block-local dependencies',
+               'review': 'show compact, PC-specific review suggestions',
                'pipeline': 'trace memory and Tensor Core review sites',
                'flow': 'trace register liveness across blocks', 'schedule': 'simulate scalar order',
                'occupancy': 'estimate SM90 occupancy upper bounds', 'analyze': 'combine static reports'}
@@ -39,7 +40,7 @@ def main():
         if name in ('occupancy', 'analyze'):
             cmd.add_argument('--threads', type=int, required=True, help='threads per block')
             cmd.add_argument('--dynamic-shared', type=int, default=0, help='additional bytes per block')
-        if name in ('schedule', 'analyze'):
+        if name in ('schedule', 'review', 'analyze'):
             cmd.add_argument('--latency', action='append', default=[], metavar='OPCODE=N',
                              help='assumed result delay in model steps (repeatable, default 1)')
         if name == 'info':

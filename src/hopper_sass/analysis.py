@@ -58,6 +58,7 @@ def resources(elf, text):
 
 def report(elf, args):
     from .pipeline import inspect, summary
+    from .review import recommendations
     from .flow import latency_map, liveness, schedule
     latency = latency_map(getattr(args, 'latency', ()))
     mode = args.command
@@ -76,7 +77,7 @@ def report(elf, args):
         lines = list(decoder.block(elf, text))
         if mode in ('stats', 'analyze'):
             row['stats'] = stats(lines)
-        if mode in ('cfg', 'deps', 'flow', 'schedule', 'pipeline', 'analyze'):
+        if mode in ('cfg', 'deps', 'flow', 'schedule', 'pipeline', 'review', 'analyze'):
             from .cfg import build
             graph = build(lines)
             if mode in ('cfg', 'analyze'):
@@ -84,16 +85,20 @@ def report(elf, args):
             if mode != 'cfg':
                 from .deps import analyze
                 deps = analyze(lines, graph['blocks'])
-                if mode in ('pipeline', 'analyze'):
-                    row['pipeline'] = inspect(graph, deps)
+                if mode in ('pipeline', 'review', 'analyze'):
+                    row['pipeline'] = inspect(graph, deps, lines)
                 if mode in ('deps', 'analyze'):
                     row['deps'] = deps
-                if mode in ('flow', 'schedule', 'analyze'):
+                if mode in ('flow', 'schedule', 'review', 'analyze'):
                     flow = liveness(graph, deps)
-                    if mode != 'schedule':
+                    if mode in ('flow', 'analyze'):
                         row['flow'] = flow
-                if mode in ('schedule', 'analyze'):
+                if mode in ('schedule', 'review', 'analyze'):
                     row['schedule'] = schedule(deps, lines, latency, flow)
+                if mode in ('review', 'analyze'):
+                    row['review'] = recommendations(graph, deps, row['pipeline'], row['schedule'])
+                    if mode == 'review':
+                        del row['pipeline'], row['schedule']
     if args.kernel is not None and not sections:
         raise ValueError(f'no section named {args.kernel}')
     result = dict(architecture=elf.arch, sections=sections)
