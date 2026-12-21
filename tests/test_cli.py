@@ -127,3 +127,23 @@ class CliTests(unittest.TestCase):
         self.assertFalse((self.root / 'bad.cubin').exists())
         self.cli('disasm', EXAMPLE, '-o', 'invalid.sass', success=False)
         self.cli('roundtrip', EXAMPLE, success=False)
+
+    def test_hotspots(self):
+        import gzip
+        self.cli('asm', EXAMPLE, '-o', 'a.cubin')
+        events = [dict(cat='kernel', name='demo', dur=3), dict(cat='kernel', name='other', dur=1),
+                  dict(cat='cpu_op', name='demo', dur=99)]
+        (self.root / 'names').write_text('{"add_one":"demo"}')
+        with gzip.open(self.root / 'trace.gz', 'wt') as f:
+            json.dump({'traceEvents': events}, f)
+        args = ['--trace', 'trace.gz', '--trace', 'trace.gz', '--aliases', 'names']
+        result = json.loads(self.cli('hotspots', 'a.cubin', *args))
+        self.assertEqual(result['kernel_us'], 8)
+        first, second = result['kernels']
+        self.assertEqual((first['status'], first['share_pct'], first['calls']), ('unique', 75, 2))
+        self.assertEqual(second['status'], 'unmatched')
+        both = json.loads(self.cli('hotspots', 'a.cubin', 'a.cubin', *args))
+        self.assertEqual(both['kernels'][0]['status'], 'ambiguous')
+        for invalid in [[], [dict(cat='kernel', name='bad', dur=-2)]]:
+            (self.root / 'bad').write_text(json.dumps(invalid))
+            self.cli('hotspots', 'a.cubin', '--trace', 'bad', success=False)

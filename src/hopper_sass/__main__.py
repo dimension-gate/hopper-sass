@@ -41,6 +41,10 @@ def main():
     ra.add_argument('input', type=Path, metavar='SASS')
     ra.add_argument('-o', dest='out', type=Path, required=True)
     ra.add_argument('--max-registers', type=int, default=255, help='entry register budget (default 255)')
+    hot = commands.add_parser('hotspots', help='join recorded GPU kernel times to cubin symbols')
+    hot.add_argument('cubins', type=Path, nargs='+')
+    hot.add_argument('--trace', action='append', required=True, type=Path)
+    hot.add_argument('--aliases', type=Path, help='JSON object: ELF symbol to exact trace name')
     reports = {'info': 'show static resources', 'stats': 'count static instructions',
                'cfg': 'build control-flow graphs', 'deps': 'inspect block-local dependencies',
                'review': 'show compact, PC-specific review suggestions',
@@ -62,6 +66,11 @@ def main():
     args = parser.parse_args()
 
     try:
+        if args.command == 'hotspots':
+            from .hotspots import hotspots
+            aliases = json.loads(args.aliases.read_text(encoding='utf8')) if args.aliases else {}
+            print(json.dumps(hotspots(args.cubins, args.trace, aliases), indent=2))
+            return
         if args.command == 'allocate':
             from .allocate import allocate
             source = args.input.read_text(encoding='utf-8')
@@ -120,7 +129,7 @@ def main():
             raise ValueError('roundtrip mismatch: rebuilt cubin differs from input')
         else:
             print(f'roundtrip OK ({len(elf.data)} bytes)')
-    except (OSError, ValueError, LookupError, OverflowError, struct.error) as exc:
+    except (OSError, EOFError, ValueError, LookupError, OverflowError, struct.error) as exc:
         parser.exit(1, f'{parser.prog}: {exc}\n')
 
 

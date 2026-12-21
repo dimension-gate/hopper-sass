@@ -78,7 +78,10 @@ def _plan(elf, table, latency, kernel):
     decoder = Disassembler(table)
     frozen = ['.arch ' + elf.arch]
     moves, sections, skipped = [], [], Counter()
-    referenced = {r.symbol.shndx for group in elf.relocations.values() for r in group}
+    # Non-allocated debug frame records describe code, not runtime entry points.
+    referenced = {r.symbol.shndx for index, group in elf.relocations.items()
+                  if elf.sections[index].name != '.debug_frame' or elf.sections[index].flags & 2
+                  for r in group}
     for text in elf.texts:
         lines = list(decoder.block(elf, text))
         base = len(frozen)

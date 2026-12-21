@@ -83,6 +83,16 @@ class RewriteTests(unittest.TestCase):
         self.unchanged(attr, MUL, ADD, MOV, P + 'BRX R2 0x0 ; /* BRANCH_TARGETS=out */', 'out:',
                        reason='indirect_entry')
 
+    def test_debug_frame_is_not_an_indirect_entry(self):
+        from types import SimpleNamespace
+        elf = Cubin(self.asm.standalone(entry(MUL, ADD, MOV)))
+        i = len(elf.sections)
+        elf.sections.append(elf.sections[0]._replace(name='.debug_frame', flags=0, index=i))
+        elf.relocations[i] = [SimpleNamespace(symbol=elf.primary(elf.texts[0]))]
+        self.assertEqual(rewrite.reorder(elf, self.table, MODEL)[1]['changed_windows'], 1)
+        elf.sections[i] = elf.sections[i]._replace(flags=2)
+        self.assertEqual(rewrite.reorder(elf, self.table, MODEL)[1]['changed_windows'], 0)
+
     def test_tampering_and_bad_rebuild(self):
         elf = Cubin(self.asm.standalone(entry(MUL, ADD, MOV)))
         sass, _ = rewrite.reorder(elf, self.table, MODEL)

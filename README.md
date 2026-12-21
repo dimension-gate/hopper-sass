@@ -21,6 +21,14 @@ python -m unittest discover -s tests
 
 The example increments one unsigned 32-bit value in device memory. It assumes exactly one thread. None of the commands above loads or executes GPU code.
 
+## Prioritize by recorded kernel time
+
+```sh
+hopper-sass hotspots a.cubin b.cubin --trace rank0.json.gz --trace rank1.json.gz
+```
+
+Reads trusted Kineto JSON or gzip files offline, one file in memory at a time. It sums complete `kernel` durations in microseconds and ranks **all** names, including unmatched events. `--aliases names.json` accepts a JSON map from mangled ELF symbols to full trace names. Matching is exact, not substring-based. Check `unique`, `ambiguous` and `unmatched` before choosing a kernel for `review`. A name match cannot establish binary identity; retain build fingerprints. Times across devices or overlapping streams are additive, not wall-clock time. Do not publish private traces or output names.
+
 ## Analyze a cubin offline
 
 ```sh
