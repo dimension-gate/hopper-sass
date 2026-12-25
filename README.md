@@ -37,6 +37,16 @@ hopper-sass compare baseline.cubin candidate.cubin --kernel my_kernel --threads 
 
 Use exact entry names and actual dynamic bytes per block, excluding static shared memory. The default adds 1024 reserved bytes beyond the ELF section. Use `--extra-reserved 0` only when independent launch evidence shows the reservation is already included. Check `allocated_shared_bytes` against the recorded allocation. Inspect `candidate_at_baseline_dynamic_blocks` to separate compiler effects from launch changes. `local_ops` counts static LDL/STL instructions, not executed spills. Never reduce a launch allocation without validating buffer requirements. The command does not execute code or predict speedup.
 
+## Count what a loop costs
+
+```sh
+hopper-sass issue kernel.cubin --kernel my_kernel --anchor HMMA --per 8 --threads 128 --blocks-per-sm 4 --measured-cycles 1255
+```
+
+Splits an unrolled loop at an instruction that does the useful work and reports the instruction mix per iteration. `--per` is the number of anchors in one source-level iteration. With the launch shape it adds the least number of cycles four schedulers need to issue the loop. Compare that with cycles from your own timer: a high share means fewer instructions may help, while a low share points to memory, synchronization or latency. `constant_multiplies` lists multiplies by an immediate whose result feeds another multiply; these can sometimes be folded.
+
+[This case study](docs/case-study-marlin-mxfp4.md) uses it to make an open-source Marlin MXFP4 kernel 10–15% faster on small batches with identical output.
+
 ## Analyze a cubin offline
 
 ```sh

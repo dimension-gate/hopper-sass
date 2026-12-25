@@ -1,0 +1,45 @@
+Marlin MXFP4 decode with fewer instructions. Applies to the Apache-2.0 licensed marlin_template.h
+(Elias Frantar, Neural Magic and later contributors); this diff is offered under the same license.
+Weights must first be rearranged with the layout in examples/mxfp4_layout.py.
+
+--- a/marlin_moe/marlin_template.h
++++ b/marlin_moe/marlin_template.h
+@@ -1289,6 +1289,8 @@
+   };
+ 
++  // MXFP4 on BF16: scales are powers of two, so the E2M1 exponent rebias (2^126) moves into them exactly.
++  constexpr bool fold_bias = w_type == host::kFE2M1f && s_type == host::kFE8M0fnu && std::is_same<scalar_t, nv_bfloat16>::value;
+   auto dequant_data = [&](int q, scalar_t2* frag_b_ptr) {
+-    dequant<scalar_t2, w_type_id, dequant_skip_flop>(q, frag_b_ptr);
++    dequant<scalar_t2, w_type_id, dequant_skip_flop || fold_bias>(q, frag_b_ptr);
+   };
+ 
+@@ -1332,4 +1334,8 @@
+       dequant_fp8_scales<scalar_t2, s_type_id>(s_quant_0, reinterpret_cast<scalar_t2*>(&frag_s[k2]));
+       dequant_fp8_scales<scalar_t2, s_type_id>(s_quant_1, reinterpret_cast<scalar_t2*>(&frag_s[k2]) + 2);
++      if constexpr (fold_bias) {
++#pragma unroll
++        for (int i = 0; i < 4; i++) reinterpret_cast<uint32_t*>(&frag_s[k2])[i] += 0x3F003F00u;
++      }
+     }
+ 
+@@ -1355,6 +1361,17 @@
+       }
+ 
+-      dequant_data(b_quant_0, reinterpret_cast<scalar_t2*>(&frag_b0));
+-      dequant_data(b_quant_1, reinterpret_cast<scalar_t2*>(&frag_b1));
++      if constexpr (fold_bias) {
++        const uint32_t q = frag_b_quant[k2][0][j];
++        constexpr uint32_t keep = 0x81C081C0u;
++        uint32_t* lo = reinterpret_cast<uint32_t*>(&frag_b0);
++        uint32_t* hi = reinterpret_cast<uint32_t*>(&frag_b1);
++        hi[1] = q & keep;
++        hi[0] = __funnelshift_rc(q, q, 4) & keep;
++        lo[1] = __funnelshift_rc(q, q, 10) & keep;
++        lo[0] = lop3<0xD8>(__funnelshift_rc(q, q, 6), __funnelshift_rc(q, q, 14), 0x00400040) & keep;
++      } else {
++        dequant_data(b_quant_0, reinterpret_cast<scalar_t2*>(&frag_b0));
++        dequant_data(b_quant_1, reinterpret_cast<scalar_t2*>(&frag_b1));
++      }
+ 
+       if constexpr (dequant_skip_flop && has_zp && !is_zp_float) {

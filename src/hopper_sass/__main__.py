@@ -54,6 +54,14 @@ def main():
     ab.add_argument('--candidate-dynamic', type=int, help='candidate dynamic bytes; defaults to baseline')
     ab.add_argument('--extra-reserved', type=int, choices=(0, 1024), default=1024,
                     help='additional bytes per CTA beyond ELF and dynamic sizes (default 1024)')
+    cost = commands.add_parser('issue', help='count loop instructions per unit of work and bound issue time')
+    cost.add_argument('input', type=Path)
+    cost.add_argument('--kernel', required=True)
+    cost.add_argument('--anchor', required=True, metavar='OPCODE', help='instruction that does the work, such as HMMA')
+    cost.add_argument('--per', type=int, required=True, help='anchors in one source-level iteration')
+    cost.add_argument('--threads', type=int, help='threads per block')
+    cost.add_argument('--blocks-per-sm', type=int, help='blocks resident on one SM')
+    cost.add_argument('--measured-cycles', type=float, help='cycles per iteration from your own timer')
     reports = {'info': 'show static resources', 'stats': 'count static instructions',
                'cfg': 'build control-flow graphs', 'deps': 'inspect block-local dependencies',
                'review': 'show compact, PC-specific review suggestions',
@@ -81,6 +89,11 @@ def main():
                              args.kernel, args.threads, args.dynamic_shared, args.candidate_dynamic,
                              extra_reserved=args.extra_reserved)
             print(json.dumps(result, indent=2))
+            return
+        if args.command == 'issue':
+            from .issue import issue
+            print(json.dumps(issue(Cubin(args.input.read_bytes()), args.kernel, args.anchor, args.per, args.threads,
+                                   args.blocks_per_sm, args.measured_cycles), indent=2))
             return
         if args.command == 'hotspots':
             from .hotspots import hotspots
