@@ -62,6 +62,14 @@ def main():
     cost.add_argument('--threads', type=int, help='threads per block')
     cost.add_argument('--blocks-per-sm', type=int, help='blocks resident on one SM')
     cost.add_argument('--measured-cycles', type=float, help='cycles per iteration from your own timer')
+    loops = commands.add_parser('issue-diff', help='compare static loop instruction costs across builds')
+    loops.add_argument('baseline', type=Path)
+    loops.add_argument('candidate', type=Path)
+    loops.add_argument('--kernel', required=True)
+    loops.add_argument('--anchor', required=True, metavar='OPCODE')
+    loops.add_argument('--per', type=int, required=True, help='anchors per iteration in both builds')
+    for side in ('before', 'after'):
+        loops.add_argument('--' + side + '-pc', type=lambda pc: int(pc, 0), help='loop first PC (decimal or hex)')
     reports = {'info': 'show static resources', 'stats': 'count static instructions',
                'cfg': 'build control-flow graphs', 'deps': 'inspect block-local dependencies',
                'review': 'show compact, PC-specific review suggestions',
@@ -88,6 +96,12 @@ def main():
             result = compare(Cubin(args.baseline.read_bytes()), Cubin(args.candidate.read_bytes()),
                              args.kernel, args.threads, args.dynamic_shared, args.candidate_dynamic,
                              extra_reserved=args.extra_reserved)
+            print(json.dumps(result, indent=2))
+            return
+        if args.command == 'issue-diff':
+            from .issue import compare_issue
+            result = compare_issue(Cubin(args.baseline.read_bytes()), Cubin(args.candidate.read_bytes()),
+                                   args.kernel, args.anchor, args.per, before_pc=args.before_pc, after_pc=args.after_pc)
             print(json.dumps(result, indent=2))
             return
         if args.command == 'issue':

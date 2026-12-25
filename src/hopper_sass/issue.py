@@ -1,9 +1,10 @@
 """Instruction cost of a loop per unit of useful work, and the issue-limited time it implies."""
 from collections import Counter
+from math import isfinite
 import re
 from statistics import median
 
-from .analysis import CATEGORY, resources
+from .analysis import CATEGORY, occupancy, resources
 from .cfg import build
 from .disasm import Disassembler
 from .forms import split
@@ -43,9 +44,34 @@ def constant_multiplies(ops):
                 if op in MULTIPLIES:
                     found.append(dict(constant=first, consumer=pc))
         pending.pop(target, None)
-        if op in MULTIPLIES and any(IMMEDIATE.fullmatch(a) for a in args[1:]) and reads:
+        if target and op in MULTIPLIES and any(IMMEDIATE.fullmatch(a) for a in args[1:]) and reads:
             pending[target] = pc
     return found
+
+
+def data_immediates(op, args):
+    """Immediate data operands, without shift amounts, byte selectors and truth tables."""
+    if CATEGORY.get(op) not in ('integer', 'float'):
+        return []
+    skip = {'SHF': (2,), 'PRMT': (2,), 'LOP3': (len(args) - 2,), 'LEA': range(3, len(args))}.get(op, ())
+    return [a for i, a in enumerate(args) if i and i not in skip and IMMEDIATE.fullmatch(a)]
+
+
+def repeated_immediates(windows):
+    """Values used at least once in every sampled iteration, most frequent first."""
+    sites = [{} for _ in windows]
+    for seen, window in zip(sites, windows):
+        for pc, (op, args) in window:
+            for value in data_immediates(op, args):
+                seen.setdefault(value, []).append((pc, op))
+    rows = []
+    for value in set.intersection(*map(set, sites)):
+        uses = [use for seen in sites for use in seen[value]]
+        ops = Counter(op for _, op in uses)
+        rows.append(dict(value=value, per_iteration=round(len(uses) / len(windows), 1),
+                         opcodes={op: round(c / len(windows), 1) for op, c in ops.most_common()},
+                         examples=[pc for pc, _ in uses[:3]]))
+    return sorted(rows, key=lambda row: (-row['per_iteration'], row['value']))
 
 
 def issue(elf, kernel, anchor, per, threads=None, blocks_per_sm=None, measured_cycles=None):
@@ -54,11 +80,22 @@ def issue(elf, kernel, anchor, per, threads=None, blocks_per_sm=None, measured_c
         raise ValueError('expected one matching section')
     if per < 1:
         raise ValueError('anchors per iteration must be positive')
+    if (threads is None) != (blocks_per_sm is None):
+        raise ValueError('provide both --threads and --blocks-per-sm')
+    if measured_cycles is not None:
+        if threads is None or not isfinite(measured_cycles) or measured_cycles <= 0:
+            raise ValueError('measured cycles must be positive and finite and require a launch shape')
+    info = resources(elf, matches[0])
+    if threads is not None:
+        limits = occupancy(info['registers'], info['static_shared_bytes'], threads, 0, extra_reserved=0)
+        if not 1 <= blocks_per_sm <= limits.get('blocks_per_sm_upper_bound', 0):
+            raise ValueError('resident block count exceeds static limits or is not positive')
     lines = list(Disassembler(load()).block(elf, matches[0]))
     code, graph = _code(lines), build(lines)
     loops = []
     for group in graph['loops']:
-        spans = [b for b in graph['blocks'] if b['start'] in set(group)]
+        members = set(group)
+        spans = [b for b in graph['blocks'] if b['start'] in members]
         ops = [(pc, code[pc]) for b in spans for pc in range(b['start'], b['end'], 16) if pc in code]
         marks = [i for i, (_, (op, _)) in enumerate(ops) if op == anchor]
         if len(marks) < 2 * per:
@@ -68,23 +105,73 @@ def issue(elf, kernel, anchor, per, threads=None, blocks_per_sm=None, measured_c
         sizes = [b - a for a, b in zip(cuts, cuts[1:])]
         size = median(sizes)
         body = [ops[a:b] for a, b in zip(cuts, cuts[1:]) if abs((b - a) - size) <= size * 0.1]
+        if not body:
+            raise ValueError(f'no consistent anchor windows at PC {ops[0][0]:#x}: {sizes}')
         mix = Counter(op for w in body for _, (op, _) in w)
-        chains = [c for w in body for c in constant_multiplies(w)]
+        # Never join a producer and consumer across a branch or a label.
+        starts = {b['start'] for b in spans}
+        chains = []
+        for window in body:
+            start = 0
+            for i, (pc, _) in enumerate(window):
+                if i and pc in starts:
+                    chains.extend(constant_multiplies(window[start:i]))
+                    start = i
+            chains.extend(constant_multiplies(window[start:]))
         n = len(body)
-        row = dict(first_pc=ops[0][0], anchors=len(marks), iterations_sampled=n, instructions_per_iteration=size,
+        categories = Counter()
+        for op, count in mix.items():
+            categories[CATEGORY.get(op, 'other')] += count
+        row = dict(window_sizes=sizes, first_pc=ops[0][0], anchors=len(marks), iterations_sampled=n, instructions_per_iteration=size,
                    anchor_share_pct=round(100 * per / size, 1),
-                   opcodes={op: round(c / n, 1) for op, c in mix.most_common(12)}, categories={}, constant_multiplies=dict(
-                       per_iteration=round(len(chains) / n, 1), examples=chains[:3]))
-        for op, c in mix.items():
-            key = CATEGORY.get(op, 'other')
-            row['categories'][key] = round(row['categories'].get(key, 0) + c / n, 1)
+                   opcodes={op: round(c / n, 1) for op, c in mix.most_common()},
+                   categories={k: round(v / n, 1) for k, v in categories.items()}, constant_multiplies=dict(
+                       per_iteration=round(len(chains) / n, 1), examples=chains[:3]),
+                   repeated_immediates=repeated_immediates(body))
         if threads and blocks_per_sm:
             warps = (threads + 31) // 32 * blocks_per_sm
             row['issue_cycles_per_iteration'] = round(size * warps / SCHEDULERS)
-            if measured_cycles:
+            if measured_cycles is not None:
                 row['measured_cycles_per_iteration'] = measured_cycles
-                row['issue_share_pct'] = round(100 * row['issue_cycles_per_iteration'] / measured_cycles)
+                ratio = 100 * row['issue_cycles_per_iteration'] / measured_cycles
+                if not isfinite(ratio):
+                    raise ValueError('measured cycles too small')
+                row['issue_share_pct'] = round(ratio)
         loops.append(row)
     if not loops:
         raise ValueError(f'no loop contains two iterations of {per} {anchor}')
-    return dict(resources(elf, matches[0]), anchor=anchor, per_iteration=per, loops=loops)
+    return dict(info, anchor=anchor, per_iteration=per, loops=loops,
+                scope='Static SCC listing, not an execution path. Issue cycles assume all listed instructions issue.')
+
+
+def _select(report, pc, side):
+    matches = [row for row in report['loops'] if pc is None or row['first_pc'] == pc]
+    if len(matches) != 1:
+        pcs = ', '.join(hex(row['first_pc']) for row in report['loops'])
+        raise ValueError(f'select exactly one loop with --{side}-pc; available: {pcs}')
+    return matches[0]
+
+
+def compare_issue(baseline, candidate, kernel, anchor, per, *, before_pc=None, after_pc=None):
+    """Contrast independent windows, never pairing SCCs by their list order."""
+    if baseline.arch != candidate.arch:
+        raise ValueError('architecture mismatch')
+    old, new = (issue(elf, kernel, anchor, per) for elf in (baseline, candidate))
+    if old['kind'] != new['kind']:
+        raise ValueError('kernel/function mismatch')
+    a, b = _select(old, before_pc, 'before'), _select(new, after_pc, 'after')
+    key = 'instructions_per_iteration'
+    delta = {key: b[key] - a[key], 'instructions_pct': round(100 * (b[key] - a[key]) / a[key], 2),
+             'constant_multiplies_per_iteration': round(b['constant_multiplies']['per_iteration'] -
+                                                       a['constant_multiplies']['per_iteration'], 1)}
+    for field in ('registers', 'static_shared_bytes', 'text_bytes'):
+        delta[field] = None if None in (old[field], new[field]) else new[field] - old[field]
+    for field in ('opcodes', 'categories'):
+        counts = {k: round(b[field].get(k, 0) - a[field].get(k, 0), 1) for k in a[field].keys() | b[field].keys()}
+        delta[field] = {k: counts[k] for k in sorted(counts, key=lambda k: (-abs(counts[k]), k)) if counts[k]}
+    uses = [Counter({i['value']: i['per_iteration'] for i in row['repeated_immediates']}) for row in (a, b)]
+    counts = {v: round(uses[1][v] - uses[0][v], 1) for v in uses[0].keys() | uses[1].keys()}
+    delta['repeated_immediates'] = {v: counts[v] for v in sorted(counts, key=lambda v: (-abs(counts[v]), v)) if counts[v]}
+    return dict(architecture=baseline.arch, kernel=kernel, anchor=anchor, per_iteration=per,
+                delta=delta, before=a, after=b,
+                scope='Static changes only. Check the same work is represented, then verify outputs and measure runtime.')

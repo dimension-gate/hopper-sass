@@ -1,6 +1,6 @@
 # Case study: a faster Marlin MXFP4 loop
 
-A mixture-of-experts kernel spent most of its time expanding 4-bit weights, not multiplying them. Counting the instructions in its main loop showed where to look. Two exact source changes removed 27% of the loop and made the kernel 10–15% faster on small batches, with bitwise identical output.
+A mixture-of-experts kernel contained far more instructions for expanding 4-bit weights than for matrix multiplication. Counting the instructions in its main loop showed where to look. Two exact source changes removed 27% of the loop and made the kernel 10–15% faster on small batches, with bitwise identical output.
 
 The kernel is the open-source Marlin MoE GEMM with E2M1 weights, E8M0 block scales and BF16 activations.
 
@@ -15,7 +15,7 @@ Cycle counters around each phase of an instrumented copy (one H20, 6 input rows)
 | Setup and first fetch | 11% |
 | Waiting for a neighbour's partial sum | 6% |
 
-The loop was not waiting for memory, so faster loading or more prefetching could not help.
+The timed wait sites accounted for only a small fraction of block time. This does not exclude memory stalls elsewhere, but it made reducing instruction count worth testing.
 
 ## 2. Count the loop
 
@@ -33,11 +33,19 @@ One iteration does eight `HMMA` matrix multiplies. The report showed:
 | Multiplies by a constant that feed another multiply | 29 | 0 |
 | Issue-limited cycles | 1100 | 804 |
 
-An SM has four schedulers, each issuing at most one instruction per cycle. Sixteen resident warps need at least 1100 cycles to issue 275 instructions each. The timer measured about 1255. Instruction count was the limit.
+An SM has four schedulers, each issuing at most one instruction per cycle. Sixteen resident warps need at least 1100 cycles to issue 275 instructions each. The timer measured about 1255. This motivated testing a shorter loop; the model alone cannot establish the bottleneck.
+
+To reproduce the static comparison with your own two builds, use the exact same entry symbol:
+
+```sh
+hopper-sass issue-diff marlin.cubin packed.cubin --kernel "$KERNEL" --anchor HMMA --per 8
+```
+
+For the gate/up specialization above, `delta.instructions_per_iteration` is −74 (−26.91%), `delta.registers` is −5 and `delta.opcodes.HMUL2` is −29. These are static changes, not runtime improvements. Compare the elapsed times separately below.
 
 ## 3. Remove work that cancels out
 
-**Fold the constant.** Every weight was multiplied by 2^126 to fix its exponent, then by its block scale. E8M0 scales are powers of two, so the constant can move into the scale with one integer add. The product is exact as long as the scale is at most 2. Check this for your checkpoint.
+**Fold the constant.** Every weight was multiplied by 2^126 to fix its exponent, then by its block scale. E8M0 scales are powers of two, so the constant can move into the scale with one integer add. For this implementation require E8M0 codes 1–128 (powers of two up to 2) and BF16 subnormal support. Reject code 0: the original conversion maps it to zero and adding the exponent offset changes that behavior. The benchmark used codes 111–127. Check scale values after loading, including any padding.
 
 **Rearrange the bits.** Expanding one 32-bit word took 16 instructions: a shift, two masks and a merge for most output registers. Three of the four values can instead be stored so that a rotate and a mask are enough. The fourth needs two rotates, a merge and a mask. That is 9 instructions. `examples/mxfp4_layout.py` searches for the layout and checks it on the CPU. Rearranging is a permutation of bits, done once after loading.
 

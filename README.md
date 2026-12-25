@@ -43,7 +43,19 @@ Use exact entry names and actual dynamic bytes per block, excluding static share
 hopper-sass issue kernel.cubin --kernel my_kernel --anchor HMMA --per 8 --threads 128 --blocks-per-sm 4 --measured-cycles 1255
 ```
 
-Splits an unrolled loop at an instruction that does the useful work and reports the instruction mix per iteration. `--per` is the number of anchors in one source-level iteration. With the launch shape it adds the least number of cycles four schedulers need to issue the loop. Compare that with cycles from your own timer: a high share means fewer instructions may help, while a low share points to memory, synchronization or latency. `constant_multiplies` lists multiplies by an immediate whose result feeds another multiply; these can sometimes be folded.
+`--per` is the number of anchor opcodes in one source-level iteration. The tool takes every Nth anchor in listing order inside each reachable cyclic component, reports the median distance between them and averages the instruction mix over windows within 10% of that median. `window_sizes` shows all spacings used to select them. This requires an unrolled body; branches and nested loops can make the listing unlike the executed path. `constant_multiplies` flags potential multiply pairs inside a basic block, not safe rewrites.
+
+`repeated_immediates` lists literal data operands found in every sampled iteration, with opcodes and example PCs. A mask or bias applied to data that never changes between launches is a candidate for preprocessing. Shift amounts, byte selectors and truth tables are left out, and so are constants held in registers or constant banks. The tool cannot tell whether an operand depends on fixed data. That needs the source.
+
+Supply `--threads` and `--blocks-per-sm` together to model issue cycles on four schedulers. Use measured residency, not grid size. `--measured-cycles` is optional and should describe the same work at that residency. The ratio is not a utilization counter or a prediction of speedup.
+
+## Compare two versions of a loop
+
+```sh
+hopper-sass issue-diff baseline.cubin candidate.cubin --kernel my_kernel --anchor HMMA --per 8
+```
+
+The JSON report shows `delta` (candidate minus baseline), `before` and `after`. The instruction percentage compares median window sizes; opcode, category and repeated-immediate changes compare per-window averages. Register, shared memory and code size changes refer to the entire section. When several loops match, inspect `issue` and specify `--before-pc` and/or `--after-pc` using each loop's `first_pc` (decimal or hex). PCs can move between builds. Confirm that the same symbol and anchor count represent the same work. No binary is executed or rewritten.
 
 [This case study](docs/case-study-marlin-mxfp4.md) uses it to make an open-source Marlin MXFP4 kernel 10–15% faster on small batches with identical output.
 
