@@ -65,6 +65,20 @@ Outputs were bitwise equal for all sizes below. Lower quartile of alternating ru
 
 Large batches gain little: one expansion there serves many more rows, so it is a small part of the loop.
 
+## 5. Know when to stop
+
+Three further rewrites were compiled and compared with `issue-diff`, without running them. The baseline is a closely related specialization of the faster kernel, with 206 instructions per iteration.
+
+| Rewrite | Instructions | `register_copies` | Output |
+|---|---|---|---|
+| Store scales with the exponent offset and rotation already applied | 195–199 | no change | intended to be identical |
+| Multiply raw weights, then scale each group's sum | 206 | +15 | rounding changes |
+| Keep sums in units of the current scale and rescale between groups | 198 | +2 to +3 | rounding changes |
+
+The second looked best on paper because it replaces 32 multiplies with 16. The multiplies did disappear, but the sums lost their consecutive registers and the compiler copied them back in every iteration. The third avoids most copies but does not clearly beat the first, which is simpler. The remaining gain is at most about 5% of the loop, so none was benchmarked.
+
+Comparing builds took minutes and ruled out two rewrites before any GPU time was spent.
+
 ## Limits
 
 - These are single-kernel times on one GPU that was also running other work. They are not end-to-end speedups.

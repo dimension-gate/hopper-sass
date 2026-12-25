@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hopper_sass.issue import _select, constant_multiplies, data_immediates, repeated_immediates
+from hopper_sass.issue import _select, constant_multiplies, data_immediates, is_copy, repeated_immediates
 
 LOOP = '''.arch sm_90
 .entry spin
@@ -109,6 +109,22 @@ class IssueTests(unittest.TestCase):
                                ('LEA', ('R1', 'R2', '0x3f00', 'RZ', '0x1f'), ['0x3f00']),
                                ('IMAD', ('R1', 'R2', '0x80', 'RZ'), ['0x80']), ('BAR', ('0x0',), [])):
             self.assertEqual(data_immediates(op, args), want, op)
+
+    def test_register_copies(self):
+        for op, args, want in (('IMAD', ('R1', 'RZ', 'RZ', 'R2.reuse'), True), ('MOV', ('R1', 'R2'), True),
+                               ('IMAD', ('R1', 'RZ', 'RZ', '0x5'), False), ('IMAD', ('R1', 'RZ', 'RZ', 'RZ'), False),
+                               ('IMAD', ('R1', 'RZ', 'RZ', '-R2'), False), ('IMAD', ('R1', 'R3', '0x1', 'R2'), False),
+                               ('IMAD', ('R1', 'RZ', 'RZ', 'R2', 'P0'), False), ('MOV', ('R1', 'UR2'), False)):
+            self.assertEqual(is_copy(op, args), want, (op, args))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            copy = '    [B------:R-:W-:Y:S01] IMAD.MOV.U32 R14, RZ, RZ, R12 ;\n'
+            for name, body in (('a', STEP), ('b', copy + STEP)):
+                (root / f'{name}.sass').write_text(LOOP.format(body='\n'.join([body] * 3)), encoding='utf-8')
+                self.assertEqual(self.run_cli(root, 'asm', f'{name}.sass', '-o', f'{name}.cubin').returncode, 0)
+            r = self.run_cli(root, 'issue-diff', 'a.cubin', 'b.cubin', '--kernel', 'spin', '--anchor', 'FFMA', '--per', '1')
+            delta = json.loads(r.stdout)['delta']
+            self.assertEqual((delta['register_copies_per_iteration'], delta['opcodes']), (1, {'IMAD': 1}))
 
     def test_repeated_immediates_need_every_window(self):
         add = lambda pc, value: (pc, ('VIADD', ('R1', 'R1', value)))

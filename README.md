@@ -45,6 +45,8 @@ hopper-sass issue kernel.cubin --kernel my_kernel --anchor HMMA --per 8 --thread
 
 `--per` is the number of anchor opcodes in one source-level iteration. The tool takes every Nth anchor in listing order inside each reachable cyclic component, reports the median distance between them and averages the instruction mix over windows within 10% of that median. `window_sizes` shows all spacings used to select them. This requires an unrolled body; branches and nested loops can make the listing unlike the executed path. `constant_multiplies` flags potential multiply pairs inside a basic block, not safe rewrites.
 
+`register_copies` counts plain register moves, including `IMAD.MOV`, which `opcodes` reports under `IMAD`. A rewrite can remove arithmetic and gain nothing because the compiler adds copies to rebuild aligned register groups. Copies from uniform registers are not counted.
+
 `repeated_immediates` lists literal data operands found in every sampled iteration, with opcodes and example PCs. A mask or bias applied to data that never changes between launches is a candidate for preprocessing. Shift amounts, byte selectors and truth tables are left out, and so are constants held in registers or constant banks. The tool cannot tell whether an operand depends on fixed data. That needs the source.
 
 Supply `--threads` and `--blocks-per-sm` together to model issue cycles on four schedulers. Use measured residency, not grid size. `--measured-cycles` is optional and should describe the same work at that residency. The ratio is not a utilization counter or a prediction of speedup.

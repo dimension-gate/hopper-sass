@@ -57,6 +57,17 @@ def data_immediates(op, args):
     return [a for i, a in enumerate(args) if i and i not in skip and IMMEDIATE.fullmatch(a)]
 
 
+def is_copy(op, args):
+    """A plain register-to-register move, including the IMAD spelling the compiler prefers."""
+    if op == 'IMAD' and len(args) == 4 and args[1] == args[2] == 'RZ':
+        source = args[3]
+    elif op == 'MOV' and len(args) > 1:
+        source = args[1]
+    else:
+        return False
+    return re.fullmatch(r'R\d+(\.reuse)?', source) is not None
+
+
 def repeated_immediates(windows):
     """Values used at least once in every sampled iteration, most frequent first."""
     sites = [{} for _ in windows]
@@ -119,6 +130,7 @@ def issue(elf, kernel, anchor, per, threads=None, blocks_per_sm=None, measured_c
                     start = i
             chains.extend(constant_multiplies(window[start:]))
         n = len(body)
+        copies = [pc for w in body for pc, (op, args) in w if is_copy(op, args)]
         categories = Counter()
         for op, count in mix.items():
             categories[CATEGORY.get(op, 'other')] += count
@@ -127,6 +139,7 @@ def issue(elf, kernel, anchor, per, threads=None, blocks_per_sm=None, measured_c
                    opcodes={op: round(c / n, 1) for op, c in mix.most_common()},
                    categories={k: round(v / n, 1) for k, v in categories.items()}, constant_multiplies=dict(
                        per_iteration=round(len(chains) / n, 1), examples=chains[:3]),
+                   register_copies=dict(per_iteration=round(len(copies) / n, 1), examples=copies[:3]),
                    repeated_immediates=repeated_immediates(body))
         if threads and blocks_per_sm:
             warps = (threads + 31) // 32 * blocks_per_sm
@@ -161,9 +174,9 @@ def compare_issue(baseline, candidate, kernel, anchor, per, *, before_pc=None, a
         raise ValueError('kernel/function mismatch')
     a, b = _select(old, before_pc, 'before'), _select(new, after_pc, 'after')
     key = 'instructions_per_iteration'
-    delta = {key: b[key] - a[key], 'instructions_pct': round(100 * (b[key] - a[key]) / a[key], 2),
-             'constant_multiplies_per_iteration': round(b['constant_multiplies']['per_iteration'] -
-                                                       a['constant_multiplies']['per_iteration'], 1)}
+    delta = {key: b[key] - a[key], 'instructions_pct': round(100 * (b[key] - a[key]) / a[key], 2)}
+    for field in ('constant_multiplies', 'register_copies'):
+        delta[field + '_per_iteration'] = round(b[field]['per_iteration'] - a[field]['per_iteration'], 1)
     for field in ('registers', 'static_shared_bytes', 'text_bytes'):
         delta[field] = None if None in (old[field], new[field]) else new[field] - old[field]
     for field in ('opcodes', 'categories'):
