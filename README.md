@@ -43,9 +43,11 @@ Use exact entry names and actual dynamic bytes per block, excluding static share
 hopper-sass issue kernel.cubin --kernel my_kernel --anchor HMMA --per 8 --threads 128 --blocks-per-sm 4 --measured-cycles 1255
 ```
 
-`--per` is the number of anchor opcodes in one source-level iteration. The tool takes every Nth anchor in listing order inside each reachable cyclic component, reports the median distance between them and averages the instruction mix over windows within 10% of that median. `window_sizes` shows all spacings used to select them. This requires an unrolled body; branches and nested loops can make the listing unlike the executed path. `constant_multiplies` flags potential multiply pairs inside a basic block, not safe rewrites.
+`--per` is the number of anchor opcodes in one source-level iteration. The tool takes every Nth anchor in listing order inside each reachable cyclic component, reports the median distance between them and averages the instruction mix over windows within 10% of that median. `window_sizes` shows all spacings used to select them. If a loop holds exactly N anchors it was not unrolled, and the whole body counts as one iteration (`whole_loop`). Branches and nested loops can make the listing unlike the executed path. `constant_multiplies` flags potential multiply pairs inside a basic block, not safe rewrites.
 
 `register_copies` counts plain register moves, including `IMAD.MOV`, which `opcodes` reports under `IMAD`. A rewrite can remove arithmetic and gain nothing because the compiler adds copies to rebuild aligned register groups. Copies from uniform registers are not counted.
+
+`partially_decoded` counts instructions whose exact form is missing from the table. `issue` counts them by name without operands, so copies and immediates may be missed there. Unknown control flow is still an error, and `asm`, `disasm` and `roundtrip` never accept partial decoding.
 
 `repeated_immediates` lists literal data operands found in every sampled iteration, with opcodes and example PCs. A mask or bias applied to data that never changes between launches is a candidate for preprocessing. Shift amounts, byte selectors and truth tables are left out, and so are constants held in registers or constant banks. The tool cannot tell whether an operand depends on fixed data. That needs the source.
 

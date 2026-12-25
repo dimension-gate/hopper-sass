@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from hopper_sass.disasm import Disassembler
+from hopper_sass.table_decode import load
 from hopper_sass.issue import _select, constant_multiplies, data_immediates, is_copy, repeated_immediates
 
 LOOP = '''.arch sm_90
@@ -110,6 +112,14 @@ class IssueTests(unittest.TestCase):
                                ('IMAD', ('R1', 'R2', '0x80', 'RZ'), ['0x80']), ('BAR', ('0x0',), [])):
             self.assertEqual(data_immediates(op, args), want, op)
 
+    def test_unlisted_form_of_a_known_instruction(self):
+        decoder = Disassembler(load(), partial=True)
+        word = 0x0003e8000912184a044000001eb47fae      # LDGSTS.E with a predicate operand
+        self.assertIsNone(decoder.decoder.decode(word, full=True))
+        self.assertEqual(decoder.family(word), '[B------:R1:W-:Y:S04] LDGSTS.??? ;')
+        self.assertIsNone(decoder.family(0xfff))
+        self.assertEqual(Disassembler(load()).families, [])
+
     def test_register_copies(self):
         for op, args, want in (('IMAD', ('R1', 'RZ', 'RZ', 'R2.reuse'), True), ('MOV', ('R1', 'R2'), True),
                                ('IMAD', ('R1', 'RZ', 'RZ', '0x5'), False), ('IMAD', ('R1', 'RZ', 'RZ', 'RZ'), False),
@@ -152,7 +162,9 @@ class IssueTests(unittest.TestCase):
             self.assertEqual((loop['issue_cycles_per_iteration'], loop['issue_share_pct']), (12, 50))
             self.assertNotIn('issue_cycles_per_iteration', json.loads(cli(*base, '--per', '1'))['loops'][0])
             cli(*base, '--per', '0', ok=False)
-            cli(*base, '--per', '4', ok=False)          # only one iteration in the loop body
+            cli(*base, '--per', '3', ok=False)          # neither the whole loop nor two iterations
+            whole, = json.loads(cli(*base, '--per', '4'))['loops']
+            self.assertEqual((whole['whole_loop'], whole['instructions_per_iteration']), (True, 15))
             cli('issue', 'spin.cubin', '--kernel', 'none', '--anchor', 'FFMA', '--per', '1', ok=False)
 
 

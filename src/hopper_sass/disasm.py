@@ -3,9 +3,10 @@ import re
 import struct
 from functools import lru_cache
 
-from .table_decode import Decoder
+from .table_decode import Decoder, control_prefix
 
 NUMBER = re.compile(r'-?0x[0-9a-f]+')
+CONTROL_FLOW = {'BRA', 'BRX', 'BRXU', 'JMX', 'JMXU', 'CALL', 'RET', 'EXIT', 'BPT', 'BREAK'}
 
 
 def params(attrs):
@@ -60,7 +61,12 @@ def constants(elf, text):
 
 
 class Disassembler:
-    def __init__(self, table):
+    def __init__(self, table, partial=False):
+        # Analysis only: name an instruction whose exact form is not in the table, without operands.
+        # Such text cannot be assembled, so round trips must keep partial=False.
+        self.partial = partial
+        self.families = [(int(f['opcode_mask'], 16), int(f['opcode_value'], 16), f['mnemonic'].partition('.')[0])
+                         for f in table['forms']] if partial else []
         self.decoder = decoder = Decoder(table)
         # Cache only context-free renderings. The low opcode indexes every
         # layout that could use the PC, including register + label forms.
@@ -68,6 +74,12 @@ class Disassembler:
                          if any(f.get('relative') for _, _, _, i, _ in variants
                                 for f in decoder.layouts[i]['fields'])}
         self.plain = lru_cache(131072)(lambda w: decoder.decode(w, full=True))
+
+    def family(self, word):
+        names = {name for mask, value, name in self.families if word & mask == value}
+        if len(names) != 1 or names & CONTROL_FLOW:
+            return None
+        return f'{control_prefix(word)} {names.pop()}.??? ;'
 
     def block(self, elf, text):
         sym = elf.primary(text)
@@ -104,6 +116,11 @@ class Disassembler:
             word = int.from_bytes(elf.data[start:start+16], 'little')
             relative = word & 4095 in self.relative
             line = self.decoder.decode(word, pc, full=True) if relative else self.plain(word)
+            if not line and self.partial and pc not in relocs and pc not in jumps:
+                line = self.family(word)
+                if line:
+                    lines.append(line)
+                    continue
             if not line:
                 raise ValueError(f'{sym.name}+{pc:#x}: unknown word {word:032x}')
             if pc in relocs:

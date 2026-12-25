@@ -101,7 +101,7 @@ def issue(elf, kernel, anchor, per, threads=None, blocks_per_sm=None, measured_c
         limits = occupancy(info['registers'], info['static_shared_bytes'], threads, 0, extra_reserved=0)
         if not 1 <= blocks_per_sm <= limits.get('blocks_per_sm_upper_bound', 0):
             raise ValueError('resident block count exceeds static limits or is not positive')
-    lines = list(Disassembler(load()).block(elf, matches[0]))
+    lines = list(Disassembler(load(), partial=True).block(elf, matches[0]))
     code, graph = _code(lines), build(lines)
     loops = []
     for group in graph['loops']:
@@ -109,10 +109,11 @@ def issue(elf, kernel, anchor, per, threads=None, blocks_per_sm=None, measured_c
         spans = [b for b in graph['blocks'] if b['start'] in members]
         ops = [(pc, code[pc]) for b in spans for pc in range(b['start'], b['end'], 16) if pc in code]
         marks = [i for i, (_, (op, _)) in enumerate(ops) if op == anchor]
-        if len(marks) < 2 * per:
+        if len(marks) != per and len(marks) < 2 * per:
             continue
         # Windows between iteration starts; the median ignores entry, exit and refill code.
-        cuts = marks[::per]
+        # A loop that was not unrolled holds exactly one iteration: take all of it.
+        cuts = [0, len(ops)] if len(marks) == per else marks[::per]
         sizes = [b - a for a, b in zip(cuts, cuts[1:])]
         size = median(sizes)
         body = [ops[a:b] for a, b in zip(cuts, cuts[1:]) if abs((b - a) - size) <= size * 0.1]
@@ -134,7 +135,7 @@ def issue(elf, kernel, anchor, per, threads=None, blocks_per_sm=None, measured_c
         categories = Counter()
         for op, count in mix.items():
             categories[CATEGORY.get(op, 'other')] += count
-        row = dict(window_sizes=sizes, first_pc=ops[0][0], anchors=len(marks), iterations_sampled=n, instructions_per_iteration=size,
+        row = dict(whole_loop=len(marks) == per, window_sizes=sizes, first_pc=ops[0][0], anchors=len(marks), iterations_sampled=n, instructions_per_iteration=size,
                    anchor_share_pct=round(100 * per / size, 1),
                    opcodes={op: round(c / n, 1) for op, c in mix.most_common()},
                    categories={k: round(v / n, 1) for k, v in categories.items()}, constant_multiplies=dict(
@@ -152,8 +153,9 @@ def issue(elf, kernel, anchor, per, threads=None, blocks_per_sm=None, measured_c
                 row['issue_share_pct'] = round(ratio)
         loops.append(row)
     if not loops:
-        raise ValueError(f'no loop contains two iterations of {per} {anchor}')
+        raise ValueError(f'no loop contains exactly {per} {anchor}, or two iterations of {per}')
     return dict(info, anchor=anchor, per_iteration=per, loops=loops,
+                partially_decoded=sum('.??? ;' in line for line in lines),
                 scope='Static SCC listing, not an execution path. Issue cycles assume all listed instructions issue.')
 
 
