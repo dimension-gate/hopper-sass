@@ -167,11 +167,14 @@ def _select(report, pc, side):
     return matches[0]
 
 
-def compare_issue(baseline, candidate, kernel, anchor, per, *, before_pc=None, after_pc=None):
+def compare_issue(baseline, candidate, kernel, anchor, per, *, before_pc=None, after_pc=None, after_per=None):
     """Contrast independent windows, never pairing SCCs by their list order."""
     if baseline.arch != candidate.arch:
         raise ValueError('architecture mismatch')
-    old, new = (issue(elf, kernel, anchor, per) for elf in (baseline, candidate))
+    if after_per is None:
+        after_per = per
+    old = issue(baseline, kernel, anchor, per)
+    new = issue(candidate, kernel, anchor, after_per)
     if old['kind'] != new['kind']:
         raise ValueError('kernel/function mismatch')
     a, b = _select(old, before_pc, 'before'), _select(new, after_pc, 'after')
@@ -187,6 +190,13 @@ def compare_issue(baseline, candidate, kernel, anchor, per, *, before_pc=None, a
     uses = [Counter({i['value']: i['per_iteration'] for i in row['repeated_immediates']}) for row in (a, b)]
     counts = {v: round(uses[1][v] - uses[0][v], 1) for v in uses[0].keys() | uses[1].keys()}
     delta['repeated_immediates'] = {v: counts[v] for v in sorted(counts, key=lambda v: (-abs(counts[v]), v)) if counts[v]}
+    warnings = []
+    if a['whole_loop'] != b['whole_loop']:
+        warnings.append('One side counts a whole loop and the other counts anchor windows. Check boundary overhead.')
+    partial = dict(before=old['partially_decoded'], after=new['partially_decoded'])
+    if any(partial.values()):
+        warnings.append('Some forms lack operands. Copy, multiply and literal counts may be incomplete.')
     return dict(architecture=baseline.arch, kernel=kernel, anchor=anchor, per_iteration=per,
+                after_per_iteration=after_per, partially_decoded=partial, warnings=warnings,
                 delta=delta, before=a, after=b,
                 scope='Static changes only. Check the same work is represented, then verify outputs and measure runtime.')

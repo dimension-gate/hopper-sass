@@ -45,6 +45,7 @@ def main():
     hot.add_argument('cubins', type=Path, nargs='+')
     hot.add_argument('--trace', action='append', required=True, type=Path)
     hot.add_argument('--aliases', type=Path, help='JSON object: ELF symbol to exact trace name')
+    hot.add_argument('--overlap', action='store_true', help='measure kernel overlap across streams per trace and device')
     ab = commands.add_parser('compare', help='screen two builds of the same kernel offline')
     ab.add_argument('baseline', type=Path)
     ab.add_argument('candidate', type=Path)
@@ -67,7 +68,8 @@ def main():
     loops.add_argument('candidate', type=Path)
     loops.add_argument('--kernel', required=True)
     loops.add_argument('--anchor', required=True, metavar='OPCODE')
-    loops.add_argument('--per', type=int, required=True, help='anchors per iteration in both builds')
+    loops.add_argument('--per', type=int, required=True, help='anchors per baseline iteration (default for both builds)')
+    loops.add_argument('--after-per', type=int, help='candidate anchors for the same unit of work')
     for side in ('before', 'after'):
         loops.add_argument('--' + side + '-pc', type=lambda pc: int(pc, 0), help='loop first PC (decimal or hex)')
     reports = {'info': 'show static resources', 'stats': 'count static instructions',
@@ -101,7 +103,8 @@ def main():
         if args.command == 'issue-diff':
             from .issue import compare_issue
             result = compare_issue(Cubin(args.baseline.read_bytes()), Cubin(args.candidate.read_bytes()),
-                                   args.kernel, args.anchor, args.per, before_pc=args.before_pc, after_pc=args.after_pc)
+                                   args.kernel, args.anchor, args.per, after_per=args.after_per,
+                                   before_pc=args.before_pc, after_pc=args.after_pc)
             print(json.dumps(result, indent=2))
             return
         if args.command == 'issue':
@@ -112,7 +115,7 @@ def main():
         if args.command == 'hotspots':
             from .hotspots import hotspots
             aliases = json.loads(args.aliases.read_text(encoding='utf8')) if args.aliases else {}
-            print(json.dumps(hotspots(args.cubins, args.trace, aliases), indent=2))
+            print(json.dumps(hotspots(args.cubins, args.trace, aliases, overlap=args.overlap), indent=2))
             return
         if args.command == 'allocate':
             from .allocate import allocate

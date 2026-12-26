@@ -90,9 +90,32 @@ class IssueTests(unittest.TestCase):
             self.assertEqual(data['delta']['opcodes'], {'FMUL': -1})
             self.assertEqual(data['delta']['repeated_immediates'], {'2': -1})
             self.assertEqual(data['delta']['instructions_pct'], -33.33)
+            self.assertEqual(data['after_per_iteration'], data['per_iteration'])
+            self.assertEqual(data['partially_decoded'], {'before': 0, 'after': 0})
+            self.assertEqual(data['warnings'], [])
             explicit = self.run_cli(root, *base, '--before-pc', '0x10', '--after-pc', '16')
             self.assertEqual(json.loads(explicit.stdout), data)
             self.assertEqual(self.run_cli(root, *base, '--before-pc', '0xffff').returncode, 1)
+
+    def test_different_anchors_per_iteration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, count in (('base', 3), ('lean', 2)):
+                (root / f'{name}.sass').write_text(LOOP.format(body='\n'.join([STEP] * count)), encoding='utf-8')
+                self.assertEqual(self.run_cli(root, 'asm', f'{name}.sass', '-o', f'{name}.cubin').returncode, 0)
+            cmd = ['issue-diff', 'base.cubin', 'lean.cubin', '--kernel', 'spin', '--anchor', 'FFMA', '--per', '3']
+            self.assertNotEqual(self.run_cli(root, *cmd).returncode, 0)
+            data = json.loads(self.run_cli(root, *cmd, '--after-per', '2').stdout)
+            self.assertEqual((data['per_iteration'], data['after_per_iteration']), (3, 2))
+            self.assertEqual(data['before']['window_sizes'], [12])
+            self.assertEqual(data['after']['window_sizes'], [9])
+            self.assertEqual(data['delta']['opcodes'], {'FFMA': -1, 'FMUL': -2})
+            self.assertEqual(data['delta']['instructions_pct'], -25)
+            self.assertEqual(data['warnings'], [])
+            mixed = json.loads(self.run_cli(root, *cmd, '--after-per', '1').stdout)
+            self.assertIn('whole loop', mixed['warnings'][0])
+            for invalid in ('0', '-1'):
+                self.assertIn('must be positive', self.run_cli(root, *cmd, '--after-per', invalid).stderr)
 
     def test_constant_multiplies(self):
         def ops(*rows):

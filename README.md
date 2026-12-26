@@ -29,6 +29,8 @@ hopper-sass hotspots a.cubin b.cubin --trace rank0.json.gz --trace rank1.json.gz
 
 Reads trusted Kineto JSON or gzip files offline, one file in memory at a time. It sums complete `kernel` durations in microseconds and ranks **all** names, including unmatched events. `--aliases names.json` accepts a JSON map from mangled ELF symbols to full trace names. Matching is exact, not substring-based. Check `unique`, `ambiguous` and `unmatched` before choosing a kernel for `review`. A name match cannot establish binary identity; retain build fingerprints. Times across devices or overlapping streams are additive, not wall-clock time. Do not publish private traces or output names.
 
+Add `--overlap` to see how much of each kernel's recorded duration coincides with kernels on **other streams**. For every call, `overlap_us` counts the union of those intervals once, `unoverlapped_us` counts the rest, and `overlap_pct` uses summed call duration as its denominator. Results are grouped by name. Each file and device has its own timeline. This requires `ts` and nonnegative integer `args.device` and `args.stream` for every kernel. Use traces with consistent device and stream IDs. Copies and CPU events are excluded. Overlap alone does not reveal dependencies, contention or time saved by a rewrite.
+
 ## Compare two builds before benchmarking
 
 ```sh
@@ -59,7 +61,9 @@ Supply `--threads` and `--blocks-per-sm` together to model issue cycles on four 
 hopper-sass issue-diff baseline.cubin candidate.cubin --kernel my_kernel --anchor HMMA --per 8
 ```
 
-The JSON report shows `delta` (candidate minus baseline), `before` and `after`. The instruction percentage compares median window sizes; opcode, category and repeated-immediate changes compare per-window averages. Register, shared memory and code size changes refer to the entire section. When several loops match, inspect `issue` and specify `--before-pc` and/or `--after-pc` using each loop's `first_pc` (decimal or hex). PCs can move between builds. Confirm that the same symbol and anchor count represent the same work. No binary is executed or rewritten.
+The JSON report shows `delta` (candidate minus baseline), `before` and `after`. The instruction percentage compares median window sizes; opcode, category and repeated-immediate changes compare per-window averages. Register, shared memory and code size changes refer to the entire section. When several loops match, inspect `issue` and specify `--before-pc` and/or `--after-pc` using each loop's `first_pc` (decimal or hex). PCs can move between builds. Confirm that the two windows represent the same work. No binary is executed or rewritten.
+
+If a rewrite removes some of the anchor instructions themselves, set `--per` for the baseline and `--after-per` for the candidate. For example, `--anchor HMMA --per 24 --after-per 16` compares one tile with three matrix products against the same tile with two. The tool cuts windows independently; it does **not** rescale the candidate to 24 anchors. The report retains `per_iteration` for the baseline, adds `after_per_iteration` for the candidate, and flags a change between whole-loop and anchor-window counting in `warnings`. Check the loop boundaries before attributing a difference to the rewrite.
 
 [This case study](docs/case-study-marlin-mxfp4.md) uses it to make an open-source Marlin MXFP4 kernel 10–15% faster on small batches with identical output.
 

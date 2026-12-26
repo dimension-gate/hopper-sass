@@ -148,6 +148,32 @@ class CliTests(unittest.TestCase):
             (self.root / 'bad').write_text(json.dumps(invalid))
             self.cli('hotspots', 'a.cubin', '--trace', 'bad', success=False)
 
+    def test_hotspot_overlap(self):
+        self.cli('asm', EXAMPLE, '-o', 'a.cubin')
+
+        def event(name, start, dur, stream, device=0):
+            return dict(cat='kernel', ph='X', name=name, ts=start, dur=dur, args=dict(device=device, stream=stream))
+
+        # Two overlapping streams cover [1, 8) on the main stream, not 4 + 5 us.
+        events = [event('b', 3, 5, 2), event('a', 0, 10, 0), event('c', 1, 4, 1),
+                  event('nested', 0, 1, 0), event('d', 0, 10, 3, device=1), event('b', 10, 0, 1)]
+        (self.root / 'events').write_text(json.dumps(events))
+        (self.root / 'other').write_text(json.dumps([event('a', 1, 5, 2)]))
+        args = ['hotspots', 'a.cubin', '--trace', 'events', '--trace', 'other']
+        report = json.loads(self.cli(*args, '--overlap'))
+        rows = {r['name']: r for r in report['kernels']}
+        self.assertEqual(rows['a']['duration_us'], 15)
+        self.assertEqual(rows['a']['unoverlapped_us'], 8)
+        self.assertEqual(rows['a']['overlap_us'], 7)
+        self.assertAlmostEqual(rows['a']['overlap_pct'], 700 / 15)
+        self.assertEqual(rows['nested']['overlap_us'], 0)
+        self.assertEqual(rows['b']['overlap_us'], 5)
+        self.assertEqual(rows['d']['overlap_us'], 0)
+        self.assertNotIn('overlap_us', json.loads(self.cli(*args))['kernels'][0])
+        for invalid in [dict(ts=None), dict(ts=float('nan')), dict(args={}), dict(args=dict(device=0, stream=True))]:
+            (self.root / 'events').write_text(json.dumps([dict(events[0], **invalid)]))
+            self.cli(*args, '--overlap', success=False)
+
     def test_compare(self):
         source = EXAMPLE.read_text().replace('.regcount 8', '.regcount 160')
         (self.root / 'base.sass').write_text(source)
