@@ -31,6 +31,16 @@ Reads trusted Kineto JSON or gzip files offline, one file in memory at a time. I
 
 Add `--overlap` to see how much of each kernel's recorded duration coincides with kernels on **other streams**. For every call, `overlap_us` counts the union of those intervals once, `unoverlapped_us` counts the rest, and `overlap_pct` uses summed call duration as its denominator. Results are grouped by name. Each file and device has its own timeline. This requires `ts` and nonnegative integer `args.device` and `args.stream` for every kernel. Use traces with consistent device and stream IDs. Copies and CPU events are excluded. Overlap alone does not reveal dependencies, contention or time saved by a rewrite.
 
+## Check which rank takes longest between collectives
+
+```sh
+hopper-sass skew --trace rank0.json.gz --trace rank1.json.gz --marker allreduce --focus expert_gemm --max-skew-us 3
+```
+
+Use one trusted, single-device Kineto trace per rank from the same capture. Both filters are case-sensitive substrings. Markers must be non-overlapping collective kernels with the same full names in the same order on every rank. The command requires a common `baseTimeNanoseconds` and rejects marker end times farther apart than the supplied tolerance. Verify the clocks and collectives independently: matching names alone cannot establish alignment.
+
+For each interval from one marker's end to the next marker's start, the report compares elapsed time and the union of focus kernel intervals on each rank. `same_rank` counts how often both maxima belong to the same rank, out of `unique_pairs` (ties excluded). `trace_index` follows argument order. Empty intervals and unequal call counts are reported separately and excluded. `sum_max_minus_mean_us` sums the difference between the longest interval and the mean across ranks, including ties. This is **not** a prediction of savings; other work, overlap and synchronization can affect the result.
+
 ## Compare two builds before benchmarking
 
 ```sh
@@ -48,6 +58,8 @@ hopper-sass issue kernel.cubin --kernel my_kernel --anchor HMMA --per 8 --thread
 `--per` is the number of anchor opcodes in one source-level iteration. The tool takes every Nth anchor in listing order inside each reachable cyclic component, reports the median distance between them and averages the instruction mix over windows within 10% of that median. `window_sizes` shows all spacings used to select them. If a loop holds exactly N anchors it was not unrolled, and the whole body counts as one iteration (`whole_loop`). Branches and nested loops can make the listing unlike the executed path. `constant_multiplies` flags potential multiply pairs inside a basic block, not safe rewrites.
 
 `register_copies` counts plain register moves, including `IMAD.MOV`, which `opcodes` reports under `IMAD`. A rewrite can remove arithmetic and gain nothing because the compiler adds copies to rebuild aligned register groups. Copies from uniform registers are not counted.
+
+`half_repacks` flags a high-half extraction (`SHF.R.U32.HI` by 16) followed by a `PRMT` that reconstructs the original 32-bit value. The report includes example PC pairs. Inspect conversions between a packed word and two scalar fields at these sites. Only unguarded pairs within a single sampled window and basic block are matched. The temporary may have other uses: this counts patterns, not instructions safe to remove. `issue-diff` reports the change as `delta.half_repacks_per_iteration`.
 
 `partially_decoded` counts instructions whose exact form is missing from the table. `issue` counts them by name without operands, so copies and immediates may be missed there. Unknown control flow is still an error, and `asm`, `disasm` and `roundtrip` never accept partial decoding.
 

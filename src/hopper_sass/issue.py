@@ -6,6 +6,7 @@ from statistics import median
 
 from .analysis import CATEGORY, occupancy, resources
 from .cfg import build
+from .deps import _instruction
 from .disasm import Disassembler
 from .forms import split
 from .sass_text import PREFIX
@@ -21,15 +22,53 @@ def _register(arg):
     return m[1] if m else None
 
 
-def _code(lines):
+def _code(lines, details=None):
     code, pc = {}, 0
     for raw in lines:
         line = raw.strip()
         if line and not line.endswith(':') and not line.startswith(('.', '#')):
             _, name, args = split(PREFIX.sub('', line.partition(';')[0], count=1))
+            if details is not None:
+                details[pc] = line
             code[pc] = name.partition('.')[0], args
             pc += 16
     return code
+
+
+def half_repacks(block, details):
+    """Report high-half extraction followed by an identity byte permutation.
+
+    Only an unguarded generic PRMT and an unchanged source/temporary within
+    the same window and basic block qualify. Count sites, not removable ops.
+    """
+    pending = {}
+    for pc, (op, args) in block:
+        if not pending and op != 'SHF':
+            continue
+        line = details[pc]
+        if '.???' in line:
+            pending.clear()
+            continue
+        ins = _instruction(line, pc)
+        # A conditional write still kills any matching pending value, but
+        # need not invalidate unrelated pairs. Unknown effects kill them all.
+        if set(ins['limitations']) - {'wide_registers', 'conditional_write'}:
+            pending.clear()
+            continue
+        plain = [a.removesuffix('.reuse') for a in args]
+        if not ins['guard'] and ins['mnemonic'] == 'PRMT' and len(args) == 4:
+            _, left, selector, right = plain
+            if selector == '0x1054' or selector == '0x5410':
+                tmp, src = (left, right) if selector == '0x1054' else (right, left)
+                if tmp in pending and pending[tmp][0] == src:
+                    yield dict(extract_pc=pending[tmp][1], repack_pc=pc, source=src, temporary=tmp)
+        for tmp, (src, _) in list(pending.items()):
+            if src in ins['writes'] or tmp in ins['writes']:
+                del pending[tmp]
+        if (not ins['guard'] and ins['mnemonic'] == 'SHF.R.U32.HI' and len(args) == 4
+                and plain[1:3] == ['RZ', '0x10'] and plain[0] != plain[3]
+                and all(re.fullmatch(r'R\d+', a) for a in (plain[0], plain[3]))):
+            pending[plain[0]] = plain[3], pc
 
 
 def constant_multiplies(ops):
@@ -102,7 +141,8 @@ def issue(elf, kernel, anchor, per, threads=None, blocks_per_sm=None, measured_c
         if not 1 <= blocks_per_sm <= limits.get('blocks_per_sm_upper_bound', 0):
             raise ValueError('resident block count exceeds static limits or is not positive')
     lines = list(Disassembler(load(), partial=True).block(elf, matches[0]))
-    code, graph = _code(lines), build(lines)
+    details = {}
+    code, graph = _code(lines, details), build(lines)
     loops = []
     for group in graph['loops']:
         members = set(group)
@@ -122,14 +162,13 @@ def issue(elf, kernel, anchor, per, threads=None, blocks_per_sm=None, measured_c
         mix = Counter(op for w in body for _, (op, _) in w)
         # Never join a producer and consumer across a branch or a label.
         starts = {b['start'] for b in spans}
-        chains = []
+        chains, repacks = [], []
         for window in body:
-            start = 0
-            for i, (pc, _) in enumerate(window):
-                if i and pc in starts:
-                    chains.extend(constant_multiplies(window[start:i]))
-                    start = i
-            chains.extend(constant_multiplies(window[start:]))
+            boundaries = [0] + [i for i, (pc, _) in enumerate(window) if i and pc in starts] + [len(window)]
+            for start, end in zip(boundaries, boundaries[1:]):
+                block = window[start:end]
+                chains.extend(constant_multiplies(block))
+                repacks.extend(half_repacks(block, details))
         n = len(body)
         copies = [pc for w in body for pc, (op, args) in w if is_copy(op, args)]
         categories = Counter()
@@ -140,6 +179,7 @@ def issue(elf, kernel, anchor, per, threads=None, blocks_per_sm=None, measured_c
                    opcodes={op: round(c / n, 1) for op, c in mix.most_common()},
                    categories={k: round(v / n, 1) for k, v in categories.items()}, constant_multiplies=dict(
                        per_iteration=round(len(chains) / n, 1), examples=chains[:3]),
+                   half_repacks=dict(per_iteration=round(len(repacks) / n, 1), examples=repacks[:3]),
                    register_copies=dict(per_iteration=round(len(copies) / n, 1), examples=copies[:3]),
                    repeated_immediates=repeated_immediates(body))
         if threads and blocks_per_sm:
@@ -180,7 +220,7 @@ def compare_issue(baseline, candidate, kernel, anchor, per, *, before_pc=None, a
     a, b = _select(old, before_pc, 'before'), _select(new, after_pc, 'after')
     key = 'instructions_per_iteration'
     delta = {key: b[key] - a[key], 'instructions_pct': round(100 * (b[key] - a[key]) / a[key], 2)}
-    for field in ('constant_multiplies', 'register_copies'):
+    for field in ('constant_multiplies', 'register_copies', 'half_repacks'):
         delta[field + '_per_iteration'] = round(b[field]['per_iteration'] - a[field]['per_iteration'], 1)
     for field in ('registers', 'static_shared_bytes', 'text_bytes'):
         delta[field] = None if None in (old[field], new[field]) else new[field] - old[field]

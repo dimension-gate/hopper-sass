@@ -46,6 +46,11 @@ def main():
     hot.add_argument('--trace', action='append', required=True, type=Path)
     hot.add_argument('--aliases', type=Path, help='JSON object: ELF symbol to exact trace name')
     hot.add_argument('--overlap', action='store_true', help='measure kernel overlap across streams per trace and device')
+    ranks = commands.add_parser('skew', help='compare time between corresponding collective kernels across ranks')
+    ranks.add_argument('--trace', action='append', required=True, type=Path, help='one trace per rank, in rank order')
+    ranks.add_argument('--marker', required=True, help='collective kernel name substring')
+    ranks.add_argument('--focus', required=True, help='kernel name substring to compare between markers')
+    ranks.add_argument('--max-skew-us', required=True, type=float, help='maximum allowed marker end-time spread')
     ab = commands.add_parser('compare', help='screen two builds of the same kernel offline')
     ab.add_argument('baseline', type=Path)
     ab.add_argument('candidate', type=Path)
@@ -111,6 +116,10 @@ def main():
             from .issue import issue
             print(json.dumps(issue(Cubin(args.input.read_bytes()), args.kernel, args.anchor, args.per, args.threads,
                                    args.blocks_per_sm, args.measured_cycles), indent=2))
+            return
+        if args.command == 'skew':
+            from .skew import skew
+            print(json.dumps(skew(args.trace, args.marker, args.focus, args.max_skew_us), indent=2))
             return
         if args.command == 'hotspots':
             from .hotspots import hotspots

@@ -53,6 +53,16 @@ class DepsTests(unittest.TestCase):
             {'reg': 'R4', 'start': 64, 'end': 96, 'live_in': False},
         ])
 
+    def test_viadd_single_destination(self):
+        block = analyze(PLAIN + 'VIADD R6, R9, 0x1 ;', PLAIN + '@P0 VIADD R7, R6, UR2 ;')
+        first, second = block['instructions']
+        self.assertEqual(first['writes'], ['R6'])
+        self.assertEqual(first['reads'], ['R9'])
+        self.assertEqual(second['writes'], ['R7'])
+        self.assertEqual(second['reads'], ['P0', 'R6', 'UR2'])
+        self.assertEqual(second['limitations'], ['conditional_write'])
+        self.assertIn(('RAW', 'R6', 0, 16), edges(block))
+
     def test_ffma_guard_and_constants(self):
         block = analyze(
             PLAIN + 'ISETP.NE.AND P0, PT, R0, RZ, PT ;',

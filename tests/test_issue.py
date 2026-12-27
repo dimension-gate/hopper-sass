@@ -143,6 +143,49 @@ class IssueTests(unittest.TestCase):
         self.assertIsNone(decoder.family(0xfff))
         self.assertEqual(Disassembler(load()).families, [])
 
+    def test_half_repacks(self):
+        from hopper_sass.issue import _code, half_repacks
+
+        def detect(*body):
+            lines = [f'[B------:R-:W-:Y:S01] {line} ;' for line in body]
+            details = {}
+            return list(half_repacks(_code(lines, details).items(), details))
+
+        extract = 'SHF.R.U32.HI R5, RZ, 0x10, R7.reuse'
+        pack = 'PRMT R7, R5, 0x1054, R7'
+        for use in (pack, 'PRMT R9, R7, 0x5410, R5.reuse'):
+            self.assertEqual(detect(extract, 'MOV R8, R9', use),
+                             [dict(extract_pc=0, repack_pc=32, source='R7', temporary='R5')])
+        self.assertEqual(len(detect(extract, '@P0 MOV R8, R9', pack)), 1)
+        self.assertEqual(len(detect(extract, '@!P4 VIADD R16, R13, 0x1', pack)), 1)
+        self.assertFalse(detect(extract, 'VIADD R5, R13, 0x1', pack))
+        for barrier in ('MOV R7, R9', 'MOV R5, R9', 'LDS.128 R4, [R20]', '@P0 MOV R5, R3', '@P0 MOV R7, R3', 'LDGSTS.???'):
+            self.assertFalse(detect(extract, barrier, pack), barrier)
+        for bad in ('@P0 ' + pack, pack.replace('1054', '5410'), pack.replace('PRMT', 'PRMT.F4E'),
+                    pack.replace('R5', 'R6'), pack.replace('1054', '1055')):
+            self.assertFalse(detect(extract, bad), bad)
+        for bad in ('@P1 ' + extract, extract.replace('0x10', '0x8'), extract.replace('RZ', 'R8')):
+            self.assertFalse(detect(bad, pack), bad)
+
+    def test_half_repack_diff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prefix = '    [B------:R-:W-:Y:S01] '
+            extract = prefix + 'SHF.R.U32.HI R5, RZ, 0x10, R7 ;\n'
+            pack = prefix + 'PRMT R7, R5, 0x1054, R7 ;\n'
+            branch = prefix + '@P0 BRA `(.L_next) ;\n.L_next:\n'
+            for name, gap in (('a', ''), ('b', branch)):
+                body = STEP + '\n' + extract + gap + pack + STEP
+                (root / f'{name}.sass').write_text(LOOP.format(body=body), encoding='utf-8')
+                r = self.run_cli(root, 'asm', f'{name}.sass', '-o', f'{name}.cubin')
+                self.assertEqual(r.returncode, 0, r.stderr)
+            r = self.run_cli(root, 'issue-diff', 'a.cubin', 'b.cubin', '--kernel', 'spin', '--anchor', 'FFMA', '--per', '1')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            data = json.loads(r.stdout)
+            self.assertEqual(data['before']['half_repacks']['examples'][0]['extract_pc'], 64)
+            self.assertEqual(data['after']['half_repacks']['examples'], [])
+            self.assertEqual(data['delta']['half_repacks_per_iteration'], -1)
+
     def test_register_copies(self):
         for op, args, want in (('IMAD', ('R1', 'RZ', 'RZ', 'R2.reuse'), True), ('MOV', ('R1', 'R2'), True),
                                ('IMAD', ('R1', 'RZ', 'RZ', '0x5'), False), ('IMAD', ('R1', 'RZ', 'RZ', 'RZ'), False),
